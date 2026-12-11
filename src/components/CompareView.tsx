@@ -132,7 +132,7 @@ function GpaChartTooltip({
             <span className="flex items-center gap-1.5 text-slate-300">
               <span
                 className="inline-block h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: entry.color || '#e11d48' }}
+                style={{ backgroundColor: entry.color || '#d4624c' }}
               />
               {entry.name}
             </span>
@@ -179,7 +179,7 @@ function CourseChartTooltip({
             <span className="flex items-center gap-1.5 text-slate-300">
               <span
                 className="inline-block h-2.5 w-2.5 rounded-full"
-                style={{ backgroundColor: entry.color || '#64748b' }}
+                style={{ backgroundColor: entry.color || '#7f7579' }}
               />
               {entry.name}
             </span>
@@ -565,21 +565,21 @@ export function CompareView({
                 >
                   <CartesianGrid
                     strokeDasharray="3 3"
-                    stroke="#1e293b"
+                    stroke="#2b2632"
                     vertical={false}
                   />
                   <XAxis
                     dataKey="name"
-                    stroke="#94a3b8"
-                    tick={{ fill: '#cbd5e1', fontSize: 12 }}
-                    axisLine={{ stroke: '#334155' }}
+                    stroke="#a69c99"
+                    tick={{ fill: '#cfc6be', fontSize: 12 }}
+                    axisLine={{ stroke: '#3d3643' }}
                     tickLine={false}
                   />
                   <YAxis
                     domain={[0, 4.33]}
                     ticks={[0, 1, 2, 3, 4, 4.33]}
-                    stroke="#94a3b8"
-                    tick={{ fill: '#94a3b8', fontSize: 11 }}
+                    stroke="#a69c99"
+                    tick={{ fill: '#a69c99', fontSize: 11 }}
                     tickFormatter={(v) => Number(v).toFixed(2)}
                     axisLine={false}
                     tickLine={false}
@@ -598,7 +598,7 @@ export function CompareView({
                     <Bar
                       dataKey="cumulativeGpa"
                       name="Cumulative GPA"
-                      fill="#e11d48"
+                      fill="#d4624c"
                       radius={[6, 6, 0, 0]}
                       maxBarSize={42}
                     >
@@ -613,7 +613,7 @@ export function CompareView({
                       <Bar
                         dataKey="termGpa"
                         name={focusTerm ? `${focusTerm} GPA` : 'Term GPA'}
-                        fill="#38bdf8"
+                        fill="#6ccdb5"
                         radius={[6, 6, 0, 0]}
                         maxBarSize={42}
                       >
@@ -1041,21 +1041,21 @@ export function CompareView({
                     >
                       <CartesianGrid
                         strokeDasharray="3 3"
-                        stroke="#1e293b"
+                        stroke="#2b2632"
                         vertical={false}
                       />
                       <XAxis
                         dataKey="label"
-                        stroke="#94a3b8"
-                        tick={{ fill: '#cbd5e1', fontSize: 11 }}
-                        axisLine={{ stroke: '#334155' }}
+                        stroke="#a69c99"
+                        tick={{ fill: '#cfc6be', fontSize: 11 }}
+                        axisLine={{ stroke: '#3d3643' }}
                         tickLine={false}
                         interval={0}
                       />
                       <YAxis
                         domain={[0, chartYMax]}
-                        stroke="#94a3b8"
-                        tick={{ fill: '#94a3b8', fontSize: 11 }}
+                        stroke="#a69c99"
+                        tick={{ fill: '#a69c99', fontSize: 11 }}
                         tickFormatter={(v) => `${v}%`}
                         axisLine={false}
                         tickLine={false}
@@ -1085,7 +1085,7 @@ export function CompareView({
                         <Bar
                           dataKey="groupAvg"
                           name="Group Avg"
-                          fill="#64748b"
+                          fill="#7f7579"
                           radius={[5, 5, 0, 0]}
                           maxBarSize={30}
                         />

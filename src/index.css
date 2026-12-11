@@ -1,20 +1,105 @@
 @import "tailwindcss";
 
+/*
+ * Warm Futuristic Observatory Theme
+ * Eye-friendly low-blue-light warm obsidian surfaces, soft oat-parchment text,
+ * cozy SFU terracotta-coral accents, and bioluminescent sage/amber glows.
+ */
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Warm obsidian & cozy stone neutrals (replaces cold blue-slate) */
+  --color-slate-50: #faf6f0;
+  --color-slate-100: #f4eee5;
+  --color-slate-200: #e7dfd4;
+  --color-slate-300: #cfc6be;
+  --color-slate-400: #a69c99;
+  --color-slate-500: #7f7579;
+  --color-slate-600: #5b525c;
+  --color-slate-700: #3d3643;
+  --color-slate-800: #2b2632;
+  --color-slate-900: #1e1b24;
+  --color-slate-950: #141218;
+
+  /* Warm terracotta-coral primary accent (cozy evolution of SFU crimson) */
+  --color-rose-200: #fad9ce;
+  --color-rose-300: #f5baa8;
+  --color-rose-400: #ee9880;
+  --color-rose-500: #e2785e;
+  --color-rose-600: #d4624c;
+  --color-rose-900: #4c2320;
+  --color-rose-950: #2e1717;
+
+  /* Soft bioluminescent sage-teal for positive / futuristic accents */
+  --color-emerald-200: #c7f2e5;
+  --color-emerald-300: #9ae3cf;
+  --color-emerald-400: #6ccdb5;
+  --color-emerald-500: #4fb39b;
+  --color-emerald-600: #3d9b85;
+  --color-emerald-950: #122622;
+
+  /* Warm honey-amber highlights */
+  --color-amber-200: #f9e4be;
+  --color-amber-300: #f4d395;
+  --color-amber-400: #ecc070;
+  --color-amber-500: #e2a84b;
+  --color-amber-950: #2c2112;
+
+  /* Soft aurora sky */
+  --color-sky-300: #a3d7e6;
+  --color-sky-400: #7bc4db;
+  --color-sky-500: #5aaecc;
+}
+
 @layer base {
   :root {
     color-scheme: dark;
   }
 
+  html {
+    background-color: #141218;
+    scroll-behavior: smooth;
+  }
+
   body {
-    font-family:
-      Inter,
-      ui-sans-serif,
-      system-ui,
-      -apple-system,
-      BlinkMacSystemFont,
-      "Segoe UI",
-      Roboto,
-      sans-serif;
+    font-family: var(--font-sans);
+    background-color: #141218;
+    background-image:
+      radial-gradient(ellipse 80% 55% at 14% -8%, rgba(226, 120, 94, 0.13), transparent 62%),
+      radial-gradient(ellipse 68% 50% at 88% 4%, rgba(108, 205, 181, 0.09), transparent 58%),
+      radial-gradient(ellipse 70% 55% at 50% 108%, rgba(236, 192, 112, 0.07), transparent 62%);
+    background-attachment: fixed;
+    min-height: 100vh;
+    color: #f4eee5;
+  }
+
+  /* Subtle futuristic glass sheen & warm focus rings */
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgba(238, 152, 128, 0.65);
+    outline-offset: 2px;
+  }
+
+  /* Clean, low-glare custom scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #141218;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #352f3d;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #4e4559;
   }
 }
 

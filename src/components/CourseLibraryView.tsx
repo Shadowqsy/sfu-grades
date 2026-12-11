@@ -364,7 +364,7 @@ export function CourseLibraryView({
                               <span className="font-bold text-slate-300">
                                 {comp.weight}%
                               </span>
-                              {comp.dropLowest && comp.dropLowest > 0 && (
+                              {(comp.dropLowest ?? 0) > 0 && (
                                 <span className="rounded bg-slate-800 px-1 py-0.5 text-[10px] text-amber-300">
                                   drop {comp.dropLowest}
                                 </span>

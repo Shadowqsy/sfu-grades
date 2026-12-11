@@ -122,6 +122,18 @@ function cloneScores(
   return result;
 }
 
+function toEnrollmentUpdatePayload(
+  target: DraftState,
+): EnrollmentUpdatePayload {
+  return {
+    mode: target.mode,
+    directGrade: target.directGrade ?? null,
+    directPercentage: target.directPercentage ?? null,
+    scores: cloneScores(target.scores),
+    visibility: target.visibility,
+  };
+}
+
 function enrollmentToDraft(enrollment: Enrollment): DraftState {
   return {
     mode: enrollment.mode,
@@ -322,18 +334,65 @@ export function ComponentEditor({
   const [justSaved, setJustSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDrop, setConfirmDrop] = useState(false);
+  const [dropping, setDropping] = useState(false);
 
   const draftRef = useRef<DraftState>(draft);
   const editSeqRef = useRef(0);
   const savedSeqRef = useRef(0);
+  const dispatchedSeqRef = useRef(0);
   const inFlightCountRef = useRef(0);
+  const isDroppingRef = useRef(false);
+  const mountedRef = useRef(true);
   const lastSyncedIdRef = useRef(enrollment.id);
   const lastSyncedUpdatedAtRef = useRef(enrollment.updatedAt);
   const lastSyncedStampRef = useRef(
     `${enrollment.id}::${enrollment.updatedAt}`,
   );
+  const saveTargetRef = useRef<{
+    enrollmentId: string;
+    onSaveEnrollment: ComponentEditorProps['onSaveEnrollment'];
+  }>({
+    enrollmentId: enrollment.id,
+    onSaveEnrollment,
+  });
   const debounceTimerRef = useRef<number | null>(null);
   const savedToastTimerRef = useRef<number | null>(null);
+
+  const flushPendingDraft = (
+    targetCallback: ComponentEditorProps['onSaveEnrollment'],
+  ) => {
+    const hasPendingDebounce = debounceTimerRef.current !== null;
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
+    if (isDroppingRef.current) {
+      return;
+    }
+
+    const hasUnsavedDraft =
+      editSeqRef.current > savedSeqRef.current &&
+      (inFlightCountRef.current === 0 ||
+        editSeqRef.current > dispatchedSeqRef.current);
+
+    if (!hasPendingDebounce && !hasUnsavedDraft) {
+      return;
+    }
+
+    const payload = toEnrollmentUpdatePayload(draftRef.current);
+    dispatchedSeqRef.current = Math.max(
+      dispatchedSeqRef.current,
+      editSeqRef.current,
+    );
+    try {
+      void Promise.resolve(targetCallback(payload)).catch(() => {
+        // Parent handles/surfaces errors when saving after unmount
+      });
+    } catch {
+      // Ignore synchronous save failures during unmount flush
+    }
+  };
 
   useEffect(() => {
     const idChanged = enrollment.id !== lastSyncedIdRef.current;
@@ -342,23 +401,30 @@ export function ComponentEditor({
       if (!idChanged && enrollment.updatedAt < lastSyncedUpdatedAtRef.current) {
         return;
       }
+      const prevSaveTarget = saveTargetRef.current;
+      const prevEnrollmentId = lastSyncedIdRef.current;
       lastSyncedIdRef.current = enrollment.id;
       lastSyncedUpdatedAtRef.current = enrollment.updatedAt;
       lastSyncedStampRef.current = stamp;
       const fresh = enrollmentToDraft(enrollment);
 
       if (idChanged) {
-        if (debounceTimerRef.current !== null) {
+        if (prevSaveTarget.enrollmentId === prevEnrollmentId) {
+          flushPendingDraft(prevSaveTarget.onSaveEnrollment);
+        } else if (debounceTimerRef.current !== null) {
           window.clearTimeout(debounceTimerRef.current);
           debounceTimerRef.current = null;
         }
         editSeqRef.current = 0;
         savedSeqRef.current = 0;
+        dispatchedSeqRef.current = 0;
         inFlightCountRef.current = 0;
+        isDroppingRef.current = false;
         draftRef.current = fresh;
         setDraft(fresh);
         setDirty(false);
         setLocalSaving(false);
+        setDropping(false);
         setSaveError(null);
         setWhatIfActive(false);
         setWhatIfDraft(cloneDraft(fresh));
@@ -392,10 +458,22 @@ export function ComponentEditor({
   }, [enrollment, whatIfActive]);
 
   useEffect(() => {
+    saveTargetRef.current = {
+      enrollmentId: enrollment.id,
+      onSaveEnrollment,
+    };
+  }, [enrollment.id, onSaveEnrollment]);
+
+  const flushOnUnmountRef = useRef<() => void>(() => {});
+  flushOnUnmountRef.current = () => {
+    flushPendingDraft(saveTargetRef.current.onSaveEnrollment);
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-      }
+      mountedRef.current = false;
+      flushOnUnmountRef.current();
       if (savedToastTimerRef.current !== null) {
         window.clearTimeout(savedToastTimerRef.current);
       }
@@ -414,17 +492,15 @@ export function ComponentEditor({
     }
     const targetEnrollmentId = lastSyncedIdRef.current;
     inFlightCountRef.current += 1;
+    dispatchedSeqRef.current = Math.max(dispatchedSeqRef.current, saveSeq);
     setLocalSaving(true);
     setSaveError(null);
     try {
-      await onSaveEnrollment({
-        mode: target.mode,
-        directGrade: target.directGrade ?? null,
-        directPercentage: target.directPercentage ?? null,
-        scores: cloneScores(target.scores),
-        visibility: target.visibility,
-      });
-      if (lastSyncedIdRef.current !== targetEnrollmentId) {
+      await onSaveEnrollment(toEnrollmentUpdatePayload(target));
+      if (
+        !mountedRef.current ||
+        lastSyncedIdRef.current !== targetEnrollmentId
+      ) {
         return;
       }
       savedSeqRef.current = Math.max(savedSeqRef.current, saveSeq);
@@ -437,21 +513,27 @@ export function ComponentEditor({
         if (savedToastTimerRef.current !== null) {
           window.clearTimeout(savedToastTimerRef.current);
         }
-        savedToastTimerRef.current = window.setTimeout(
-          () => setJustSaved(false),
-          1800,
-        );
+        savedToastTimerRef.current = window.setTimeout(() => {
+          if (mountedRef.current) {
+            setJustSaved(false);
+          }
+        }, 1800);
       }
     } catch (err) {
       if (lastSyncedIdRef.current === targetEnrollmentId) {
-        setSaveError(
-          err instanceof Error ? err.message : 'Failed to save grades.',
-        );
+        if (dispatchedSeqRef.current === saveSeq) {
+          dispatchedSeqRef.current = savedSeqRef.current;
+        }
+        if (mountedRef.current) {
+          setSaveError(
+            err instanceof Error ? err.message : 'Failed to save grades.',
+          );
+        }
       }
     } finally {
       if (lastSyncedIdRef.current === targetEnrollmentId) {
         inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
-        if (inFlightCountRef.current === 0) {
+        if (mountedRef.current && inFlightCountRef.current === 0) {
           setLocalSaving(false);
         }
       }
@@ -587,14 +669,35 @@ export function ComponentEditor({
   };
 
   const handleDropCourse = async () => {
-    if (!onDropCourse) {
+    if (!onDropCourse || dropping) {
       return;
     }
     if (!confirmDrop) {
       setConfirmDrop(true);
       return;
     }
-    await onDropCourse(enrollment.id);
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    isDroppingRef.current = true;
+    setDropping(true);
+    setSaveError(null);
+    try {
+      await onDropCourse(enrollment.id);
+    } catch (err) {
+      isDroppingRef.current = false;
+      if (mountedRef.current) {
+        setConfirmDrop(false);
+        setSaveError(
+          err instanceof Error ? err.message : 'Failed to drop course.',
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setDropping(false);
+      }
+    }
   };
 
   const setComponentSingleScore = (
@@ -756,7 +859,7 @@ export function ComponentEditor({
     );
   };
 
-  const isBusy = saving || localSaving;
+  const isBusy = saving || localSaving || dropping;
   const presetLabel =
     CUTOFF_PRESETS[course.cutoffPreset as keyof typeof CUTOFF_PRESETS]?.label ??
     'Custom Cutoffs';
@@ -853,14 +956,18 @@ export function ComponentEditor({
               type="button"
               onClick={() => void handleDropCourse()}
               disabled={isBusy}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
                 confirmDrop
                   ? 'bg-rose-600 text-white hover:bg-rose-500'
                   : 'border border-slate-800 bg-slate-900 text-slate-400 hover:border-rose-500/40 hover:text-rose-300'
               }`}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              {confirmDrop ? 'Confirm Drop' : 'Drop'}
+              {dropping
+                ? 'Dropping...'
+                : confirmDrop
+                  ? 'Confirm Drop'
+                  : 'Drop'}
             </button>
           )}
         </div>
@@ -1352,20 +1459,12 @@ export function ComponentEditor({
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={() =>
                               setSingleEntryMode((prev) => ({
                                 ...prev,
                                 [comp.id]: 'pct',
-                              }));
-                              if (pct !== null) {
-                                setComponentSingleScore(
-                                  comp.id,
-                                  Math.round(pct * 10) / 10,
-                                  100,
-                                  'immediate',
-                                );
-                              }
-                            }}
+                              }))
+                            }
                             className={`rounded-md px-2 py-1 text-[11px] font-medium ${
                               entryStyle === 'pct'
                                 ? 'bg-slate-800 text-slate-100'

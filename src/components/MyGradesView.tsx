@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Award,
   BookPlus,
   ChevronRight,
@@ -139,13 +140,33 @@ export function MyGradesView({
   onEditCourse,
 }: MyGradesViewProps) {
   const [internalTerm, setInternalTerm] = useState('ALL');
+  const [joiningCourseId, setJoiningCourseId] = useState<string | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
   const activeTerm = controlledTerm ?? internalTerm;
 
   const setActiveTerm = (term: string) => {
+    setJoinError(null);
     if (onSelectTerm) {
       onSelectTerm(term);
     } else {
       setInternalTerm(term);
+    }
+  };
+
+  const handleQuickJoin = async (courseId: string) => {
+    if (!onQuickJoinCourse || joiningCourseId !== null) {
+      return;
+    }
+    setJoinError(null);
+    setJoiningCourseId(courseId);
+    try {
+      await onQuickJoinCourse(courseId);
+    } catch (err) {
+      setJoinError(
+        err instanceof Error ? err.message : 'Failed to join course.',
+      );
+    } finally {
+      setJoiningCourseId(null);
     }
   };
 
@@ -419,6 +440,13 @@ export function MyGradesView({
         </div>
       )}
 
+      {joinError && (
+        <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-950/40 px-4 py-3 text-xs text-rose-200">
+          <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+          <span>{joinError}</span>
+        </div>
+      )}
+
       {/* Course Cards Grid */}
       {filteredItems.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-10 text-center">
@@ -461,22 +489,28 @@ export function MyGradesView({
                 Quick-join a course from your room
               </p>
               <div className="flex flex-wrap justify-center gap-2">
-                {availableCoursesToJoin.slice(0, 4).map((course) => (
-                  <button
-                    key={course.id}
-                    type="button"
-                    onClick={() => void onQuickJoinCourse(course.id)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-rose-500/50 hover:text-white"
-                  >
-                    <Plus className="h-3.5 w-3.5 text-rose-400" />
-                    <span>{course.code}</span>
-                    {course.term && (
-                      <span className="text-[10px] text-slate-500">
-                        · {course.term}
+                {availableCoursesToJoin.slice(0, 4).map((course) => {
+                  const isJoining = joiningCourseId === course.id;
+                  return (
+                    <button
+                      key={course.id}
+                      type="button"
+                      disabled={joiningCourseId !== null}
+                      onClick={() => void handleQuickJoin(course.id)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-rose-500/50 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-rose-400" />
+                      <span>
+                        {isJoining ? `Joining ${course.code}...` : course.code}
                       </span>
-                    )}
-                  </button>
-                ))}
+                      {!isJoining && course.term && (
+                        <span className="text-[10px] text-slate-500">
+                          · {course.term}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}

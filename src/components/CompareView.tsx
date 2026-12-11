@@ -11,6 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  AlertCircle,
   Award,
   BarChart3,
   BookOpen,
@@ -208,6 +209,7 @@ export function CompareView({
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [showGroupAvgBar, setShowGroupAvgBar] = useState<boolean>(true);
   const [joiningCourseId, setJoiningCourseId] = useState<string | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const terms = useMemo(
     () => extractRoomTerms(snapshot, activeMemberId),
@@ -336,13 +338,23 @@ export function CompareView({
     return courseComparison.rows.some((r) => r.summary.hiddenComponents);
   }, [courseComparison]);
 
+  const handleSelectCourse = (courseId: string) => {
+    setSelectedCourseId(courseId);
+    setJoinError(null);
+  };
+
   const handleJoinSelectedCourse = async (courseId: string) => {
-    if (!onJoinCourse) {
+    if (!onJoinCourse || joiningCourseId !== null) {
       return;
     }
+    setJoinError(null);
     setJoiningCourseId(courseId);
     try {
       await onJoinCourse(courseId);
+    } catch (err) {
+      setJoinError(
+        err instanceof Error ? err.message : 'Failed to join course.',
+      );
     } finally {
       setJoiningCourseId(null);
     }
@@ -645,7 +657,7 @@ export function CompareView({
               <select
                 id="compare-course-select"
                 value={activeCourseId}
-                onChange={(e) => setSelectedCourseId(e.target.value)}
+                onChange={(e) => handleSelectCourse(e.target.value)}
                 className="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-100 focus:border-rose-500 focus:outline-none"
               >
                 {visibleCourseOptions.map(({ course, visibleCount }) => (
@@ -669,7 +681,7 @@ export function CompareView({
                 <button
                   key={course.id}
                   type="button"
-                  onClick={() => setSelectedCourseId(course.id)}
+                  onClick={() => handleSelectCourse(course.id)}
                   className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                     active
                       ? 'bg-rose-600 text-white shadow-md shadow-rose-600/20'
@@ -783,11 +795,11 @@ export function CompareView({
                 {!viewerEnrolledInSelected && onJoinCourse && (
                   <button
                     type="button"
-                    disabled={joiningCourseId === courseComparison.course.id}
+                    disabled={joiningCourseId !== null}
                     onClick={() =>
                       void handleJoinSelectedCourse(courseComparison.course.id)
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {joiningCourseId === courseComparison.course.id
@@ -797,6 +809,13 @@ export function CompareView({
                 )}
               </div>
             </div>
+
+            {joinError && (
+              <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-950/40 px-4 py-3 text-xs text-rose-200">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>{joinError}</span>
+              </div>
+            )}
 
             {/* Side-by-Side Comparison Table */}
             <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80">

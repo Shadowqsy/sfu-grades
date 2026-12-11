@@ -147,7 +147,9 @@ export function ShareModal({
   const { shareCode, shareLink, encodeError } = useMemo(() => {
     try {
       const ownerId =
-        exportScope === 'self' && activeMember ? activeMember.id : undefined;
+        exportScope === 'self'
+          ? (activeMember?.id ?? activeMemberId)
+          : undefined;
       const code = encodeSharePayload(snapshot, ownerId);
       const base =
         typeof window !== 'undefined'
@@ -166,7 +168,7 @@ export function ShareModal({
           err instanceof Error ? err.message : 'Unable to encode share payload',
       };
     }
-  }, [snapshot, exportScope, activeMember]);
+  }, [snapshot, exportScope, activeMember, activeMemberId]);
 
   const decodedPreview = useMemo(() => {
     const extracted = extractShareCode(importInput);

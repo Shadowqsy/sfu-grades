@@ -26,7 +26,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import type { CourseTemplate, RoomSnapshot } from '../shared/types';
+import type { CourseTemplate, Enrollment, RoomSnapshot } from '../shared/types';
 import {
   LocalGradeStore,
   ServerGradeStore,
@@ -157,6 +157,25 @@ function resolveMemberId(
   return snapshot.members[0]?.id ?? null;
 }
 
+function upsertEnrollmentInList(
+  enrollments: Enrollment[],
+  saved: Enrollment,
+): Enrollment[] {
+  const exists = enrollments.some(
+    (e) =>
+      e.memberId === saved.memberId &&
+      e.courseTemplateId === saved.courseTemplateId,
+  );
+  return exists
+    ? enrollments.map((e) =>
+        e.memberId === saved.memberId &&
+        e.courseTemplateId === saved.courseTemplateId
+          ? saved
+          : e,
+      )
+    : [...enrollments, saved];
+}
+
 export default function App() {
   const localStore = useMemo(() => new LocalGradeStore(), []);
   const serverStore = useMemo(() => new ServerGradeStore(), []);
@@ -195,6 +214,12 @@ export default function App() {
   const bootStartedRef = useRef<boolean>(false);
   const bannerTimerRef = useRef<number | null>(null);
   const roomRequestSeqRef = useRef<number>(0);
+  const roomCodeRef = useRef<string | null>(snapshot?.room.code ?? null);
+  roomCodeRef.current = snapshot?.room.code ?? null;
+  const activeMemberIdRef = useRef<string | null>(activeMemberId);
+  activeMemberIdRef.current = activeMemberId;
+  const editingCourseIdRef = useRef<string | null>(editingCourseId);
+  editingCourseIdRef.current = editingCourseId;
 
   const activeStore = mode === 'local' ? localStore : serverStore;
 
@@ -735,6 +760,8 @@ export default function App() {
       if (!snapshot) {
         return;
       }
+      activeMemberIdRef.current = memberId;
+      editingCourseIdRef.current = null;
       setActiveMemberId(memberId);
       setEditingCourseId(null);
 
@@ -816,6 +843,7 @@ export default function App() {
 
   const handleTabSwitch = useCallback(
     (nextTab: AppTab) => {
+      editingCourseIdRef.current = null;
       setEditingCourseId(null);
       setActiveTab(nextTab);
       if (mode === 'server' && snapshot) {
@@ -844,28 +872,51 @@ export default function App() {
       if (!snapshot || !activeMemberId) {
         return;
       }
+      const targetRoomCode = snapshot.room.code;
       setBusy(true);
+      roomRequestSeqRef.current += 1;
       try {
         if (courseModalTarget) {
-          await activeStore.updateCourse(
-            snapshot.room.code,
+          const updated = await activeStore.updateCourse(
+            targetRoomCode,
             courseModalTarget.id,
             data,
+          );
+          roomRequestSeqRef.current += 1;
+          setSnapshot((prev) =>
+            prev && prev.room.code === targetRoomCode
+              ? {
+                  ...prev,
+                  courses: prev.courses.map((c) =>
+                    c.id === updated.id ? updated : c,
+                  ),
+                }
+              : prev,
           );
           await refreshActiveRoom({ silent: true });
           showBanner('success', `Updated ${data.code} syllabus.`);
         } else {
-          const created = await activeStore.createCourse(
-            snapshot.room.code,
-            data,
+          const created = await activeStore.createCourse(targetRoomCode, data);
+          const savedEnrollment = await activeStore.upsertEnrollment(
+            targetRoomCode,
+            {
+              memberId: activeMemberId,
+              courseTemplateId: created.id,
+              mode: 'components',
+              scores: {},
+              visibility: 'components',
+            },
           );
-          await activeStore.upsertEnrollment(snapshot.room.code, {
-            memberId: activeMemberId,
-            courseTemplateId: created.id,
-            mode: 'components',
-            scores: {},
-            visibility: 'components',
-          });
+          roomRequestSeqRef.current += 1;
+          setSnapshot((prev) =>
+            prev && prev.room.code === targetRoomCode
+              ? {
+                  ...prev,
+                  courses: [...prev.courses, created],
+                  enrollments: [...prev.enrollments, savedEnrollment],
+                }
+              : prev,
+          );
           await refreshActiveRoom({ silent: true });
           showBanner('success', `Added ${created.code} to your courses.`);
         }
@@ -888,10 +939,25 @@ export default function App() {
       if (!snapshot) {
         return;
       }
+      const targetRoomCode = snapshot.room.code;
       setBusy(true);
+      roomRequestSeqRef.current += 1;
       try {
-        await activeStore.deleteCourse(snapshot.room.code, courseId);
+        await activeStore.deleteCourse(targetRoomCode, courseId);
+        roomRequestSeqRef.current += 1;
+        setSnapshot((prev) =>
+          prev && prev.room.code === targetRoomCode
+            ? {
+                ...prev,
+                courses: prev.courses.filter((c) => c.id !== courseId),
+                enrollments: prev.enrollments.filter(
+                  (e) => e.courseTemplateId !== courseId,
+                ),
+              }
+            : prev,
+        );
         if (editingCourseId === courseId) {
+          editingCourseIdRef.current = null;
           setEditingCourseId(null);
         }
         await refreshActiveRoom({ silent: true });
@@ -906,32 +972,61 @@ export default function App() {
   const handleJoinCourse = useCallback(
     async (courseId: string, openImmediately = false) => {
       if (!snapshot || !activeMemberId) {
-        return;
+        throw new Error('Select a room and profile before joining a course.');
       }
+      const targetRoomCode = snapshot.room.code;
       const course = snapshot.courses.find((c) => c.id === courseId);
-      await activeStore.upsertEnrollment(snapshot.room.code, {
-        memberId: activeMemberId,
-        courseTemplateId: courseId,
-        mode: 'components',
-        scores: {},
-        visibility: 'components',
-      });
-      await refreshActiveRoom({ silent: true });
-
-      if (openImmediately) {
-        setActiveTab('grades');
-        setEditingCourseId(courseId);
-      } else if (course) {
-        showBanner('success', `Joined ${course.code} — ready to enter scores.`, {
-          actionLabel: 'Open Course',
-          onAction: () => {
-            setActiveTab('grades');
-            setEditingCourseId(courseId);
-          },
+      roomRequestSeqRef.current += 1;
+      try {
+        const saved = await activeStore.upsertEnrollment(targetRoomCode, {
+          memberId: activeMemberId,
+          courseTemplateId: courseId,
+          mode: 'components',
+          scores: {},
+          visibility: 'components',
         });
+        roomRequestSeqRef.current += 1;
+        setSnapshot((prev) => {
+          if (!prev || prev.room.code !== targetRoomCode) {
+            return prev;
+          }
+          return {
+            ...prev,
+            enrollments: upsertEnrollmentInList(prev.enrollments, saved),
+          };
+        });
+        if (mode === 'local') {
+          syncLocalRoomsList();
+        }
+        await refreshActiveRoom({ silent: true });
+
+        if (openImmediately) {
+          setActiveTab('grades');
+          editingCourseIdRef.current = courseId;
+          setEditingCourseId(courseId);
+        } else if (course) {
+          showBanner('success', `Joined ${course.code} — ready to enter scores.`, {
+            actionLabel: 'Open Course',
+            onAction: () => {
+              setActiveTab('grades');
+              editingCourseIdRef.current = courseId;
+              setEditingCourseId(courseId);
+            },
+          });
+        }
+      } catch (err) {
+        throw err instanceof Error ? err : new Error('Failed to join course.');
       }
     },
-    [activeMemberId, activeStore, refreshActiveRoom, showBanner, snapshot],
+    [
+      activeMemberId,
+      activeStore,
+      mode,
+      refreshActiveRoom,
+      showBanner,
+      snapshot,
+      syncLocalRoomsList,
+    ],
   );
 
   const handleSaveEnrollment = useCallback(
@@ -940,54 +1035,119 @@ export default function App() {
         return;
       }
       const targetRoomCode = snapshot.room.code;
-      const saved = await activeStore.upsertEnrollment(targetRoomCode, {
-        memberId: activeMemberId,
-        courseTemplateId: courseId,
-        mode: updates.mode,
-        directGrade: updates.directGrade,
-        directPercentage: updates.directPercentage,
-        scores: updates.scores,
-        visibility: updates.visibility,
-      });
+      roomRequestSeqRef.current += 1;
+      try {
+        const saved = await activeStore.upsertEnrollment(targetRoomCode, {
+          memberId: activeMemberId,
+          courseTemplateId: courseId,
+          mode: updates.mode,
+          directGrade: updates.directGrade,
+          directPercentage: updates.directPercentage,
+          scores: updates.scores,
+          visibility: updates.visibility,
+        });
 
-      setSnapshot((prev) => {
-        if (!prev || prev.room.code !== targetRoomCode) {
-          return prev;
+        roomRequestSeqRef.current += 1;
+        setSnapshot((prev) => {
+          if (!prev || prev.room.code !== targetRoomCode) {
+            return prev;
+          }
+          const viewerId = activeMemberIdRef.current;
+          if (
+            mode === 'server' &&
+            viewerId &&
+            viewerId !== saved.memberId &&
+            saved.visibility === 'private'
+          ) {
+            return {
+              ...prev,
+              enrollments: prev.enrollments.filter(
+                (e) =>
+                  !(
+                    e.memberId === saved.memberId &&
+                    e.courseTemplateId === saved.courseTemplateId
+                  ),
+              ),
+            };
+          }
+          return {
+            ...prev,
+            enrollments: upsertEnrollmentInList(prev.enrollments, saved),
+          };
+        });
+
+        if (mode === 'local') {
+          syncLocalRoomsList();
+        } else if (
+          roomCodeRef.current === targetRoomCode &&
+          activeMemberIdRef.current &&
+          activeMemberIdRef.current !== activeMemberId
+        ) {
+          void refreshActiveRoom({
+            silent: true,
+            viewerIdOverride: activeMemberIdRef.current,
+          });
         }
-        const exists = prev.enrollments.some(
-          (e) =>
-            e.memberId === saved.memberId &&
-            e.courseTemplateId === saved.courseTemplateId,
-        );
-        const enrollments = exists
-          ? prev.enrollments.map((e) =>
-              e.memberId === saved.memberId &&
-              e.courseTemplateId === saved.courseTemplateId
-                ? saved
-                : e,
-            )
-          : [...prev.enrollments, saved];
-        return { ...prev, enrollments };
-      });
-
-      if (mode === 'local') {
-        syncLocalRoomsList();
+      } catch (err) {
+        if (editingCourseIdRef.current !== courseId) {
+          showBanner(
+            'error',
+            err instanceof Error ? err.message : 'Failed to save grades.',
+          );
+        }
+        throw err instanceof Error ? err : new Error('Failed to save grades.');
       }
     },
-    [activeMemberId, activeStore, mode, snapshot, syncLocalRoomsList],
+    [
+      activeMemberId,
+      activeStore,
+      mode,
+      refreshActiveRoom,
+      showBanner,
+      snapshot,
+      syncLocalRoomsList,
+    ],
   );
 
   const handleDropEnrollment = useCallback(
     async (enrollmentId: string) => {
       if (!snapshot) {
-        return;
+        throw new Error('No active room selected.');
       }
-      await activeStore.deleteEnrollment(snapshot.room.code, enrollmentId);
-      setEditingCourseId(null);
-      await refreshActiveRoom({ silent: true });
-      showBanner('info', 'Dropped course from your schedule.');
+      const targetRoomCode = snapshot.room.code;
+      roomRequestSeqRef.current += 1;
+      try {
+        await activeStore.deleteEnrollment(targetRoomCode, enrollmentId);
+        roomRequestSeqRef.current += 1;
+        setSnapshot((prev) =>
+          prev && prev.room.code === targetRoomCode
+            ? {
+                ...prev,
+                enrollments: prev.enrollments.filter(
+                  (e) => e.id !== enrollmentId,
+                ),
+              }
+            : prev,
+        );
+        if (mode === 'local') {
+          syncLocalRoomsList();
+        }
+        editingCourseIdRef.current = null;
+        setEditingCourseId(null);
+        await refreshActiveRoom({ silent: true });
+        showBanner('info', 'Dropped course from your schedule.');
+      } catch (err) {
+        throw err instanceof Error ? err : new Error('Failed to drop course.');
+      }
     },
-    [activeStore, refreshActiveRoom, showBanner, snapshot],
+    [
+      activeStore,
+      mode,
+      refreshActiveRoom,
+      showBanner,
+      snapshot,
+      syncLocalRoomsList,
+    ],
   );
 
   const handleImportInShareModal = useCallback(
@@ -995,6 +1155,7 @@ export default function App() {
       if (!snapshot) {
         return;
       }
+      roomRequestSeqRef.current += 1;
       const merged = mergeImportedSnapshot(snapshot, incoming);
       const saved = localStore.saveSnapshot(merged);
       syncLocalRoomsList();

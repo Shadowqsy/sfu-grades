@@ -183,6 +183,52 @@ export async function pullCanvasGradesWithToken(
       continue;
     }
 
+    // If the Canvas course uses points-based grading (all group_weights are 0),
+    // compute proportional weights summing to 100% from each group's total possible points.
+    const totalGroupWeight = categories.reduce((sum, c) => sum + c.weight, 0);
+    if (totalGroupWeight <= 0) {
+      const groupTotals = groups.map((g) => {
+        const asgns = Array.isArray(g.assignments) ? g.assignments : [];
+        return asgns.reduce(
+          (sum, a) =>
+            sum +
+            (typeof a.points_possible === 'number' && a.points_possible > 0
+              ? a.points_possible
+              : 0),
+          0,
+        );
+      });
+      const totalPointsByName = new Map<string, number>();
+      groups.forEach((g, idx) => {
+        totalPointsByName.set(g.name.trim(), groupTotals[idx] ?? 0);
+      });
+      const grandTotalPoints = categories.reduce(
+        (sum, c) => sum + (totalPointsByName.get(c.name) || c.possible || 0),
+        0,
+      );
+      if (grandTotalPoints > 0) {
+        let assigned = 0;
+        categories.forEach((cat, idx) => {
+          if (idx === categories.length - 1) {
+            cat.weight = Math.max(0, Math.round((100 - assigned) * 10) / 10);
+          } else {
+            const pts = totalPointsByName.get(cat.name) || cat.possible || 0;
+            const w = Math.round((pts / grandTotalPoints) * 1000) / 10;
+            cat.weight = w;
+            assigned += w;
+          }
+        });
+      } else {
+        const equal = Math.round((100 / categories.length) * 10) / 10;
+        categories.forEach((cat, idx) => {
+          cat.weight =
+            idx === categories.length - 1
+              ? Math.round((100 - equal * (categories.length - 1)) * 10) / 10
+              : equal;
+        });
+      }
+    }
+
     const code = extractSfuCourseCode(course);
     const title = cleanCourseTitle(course, code);
     const term = course.term?.name?.trim() || 'Fall 2026';

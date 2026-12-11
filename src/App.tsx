@@ -45,6 +45,7 @@ import {
 } from './lib/shareCodec';
 import {
   buildPresetCoursePayload,
+  type PresetCoursePayload,
   type SfuCoursePreset,
 } from './lib/sfuCoursePresets';
 import {
@@ -1187,6 +1188,61 @@ export default function App() {
     [activeMemberId, activeStore, refreshActiveRoom, showBanner, snapshot],
   );
 
+  const handleCreateCourseAndImportScores = useCallback(
+    async (
+      templatePayload: PresetCoursePayload,
+      scores: Record<string, ComponentScore | null>,
+      matchedCount: number,
+    ) => {
+      if (!snapshot || !activeMemberId) {
+        return;
+      }
+      const targetRoomCode = snapshot.room.code;
+      roomRequestSeqRef.current += 1;
+      const created = await activeStore.createCourse(
+        targetRoomCode,
+        templatePayload,
+      );
+
+      // Remap temporary auto-generated component IDs to the created course's IDs if needed
+      const remappedScores: Record<string, ComponentScore | null> = {};
+      templatePayload.components.forEach((origComp, idx) => {
+        const finalComp = created.components[idx] ?? origComp;
+        if (origComp.id in scores) {
+          remappedScores[finalComp.id] = scores[origComp.id];
+        }
+      });
+
+      const savedEnrollment = await activeStore.upsertEnrollment(
+        targetRoomCode,
+        {
+          memberId: activeMemberId,
+          courseTemplateId: created.id,
+          mode: 'components',
+          scores: remappedScores,
+          visibility: 'components',
+        },
+      );
+
+      roomRequestSeqRef.current += 1;
+      setSnapshot((prev) =>
+        prev && prev.room.code === targetRoomCode
+          ? {
+              ...prev,
+              courses: [...prev.courses, created],
+              enrollments: [...prev.enrollments, savedEnrollment],
+            }
+          : prev,
+      );
+      await refreshActiveRoom({ silent: true });
+      showBanner(
+        'success',
+        `Created ${created.code} template (${created.components.length} components) and imported ${matchedCount} graded component${matchedCount === 1 ? '' : 's'}.`,
+      );
+    },
+    [activeMemberId, activeStore, refreshActiveRoom, showBanner, snapshot],
+  );
+
   const handlePullCanvasWithToken = useCallback(
     async (token: string) => {
       if (!snapshot || !activeMemberId || pullingCanvas) {
@@ -1963,6 +2019,7 @@ export default function App() {
           serverOnline={serverOnline === true}
           onClose={() => setShowCanvasImportModal(false)}
           onImportPastedScores={handleImportPastedCanvasScores}
+          onCreateCourseAndImportScores={handleCreateCourseAndImportScores}
           onPullWithToken={handlePullCanvasWithToken}
           onPullLocalScraper={handlePullCanvasGrades}
         />

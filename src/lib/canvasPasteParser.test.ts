@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { CourseTemplate } from '../../shared/types';
 import { SFU_COURSE_PRESETS, buildPresetCoursePayload } from './sfuCoursePresets';
 import {
+  buildAutoTemplateFromPaste,
   buildCanvasPastePreview,
+  parseCanvasGradeDistribution,
   parseCanvasGradesPaste,
 } from './canvasPasteParser';
 
@@ -80,5 +82,67 @@ Random Bonus Survey\tNov 5\t1 / 1
 
     const midtermId = template.components.find((c) => c.name === 'Midterm')!.id;
     expect(preview.scores[midtermId]).toEqual({ earned: 34, total: 40 });
+  });
+
+  it('extracts Canvas grade distribution sidebar and auto-generates a full course template with grades', () => {
+    const pasted = `
+CMPT 225 D100 Data Structures and Programming
+Grades for Student
+Name\tDue\tScore\tOut of
+Assignment 1\tSep 20\t18 / 20
+Assignment 2\tOct 4\t19 / 20
+Midterm\tOct 25\t42 / 50
+Final Exam\tDec 14\t- / 100
+
+Assignments are weighted by group:
+Group\tWeight
+Assignments\t25%
+Midterm\t30%
+Final Exam\t45%
+Total\t100%
+    `;
+
+    const dist = parseCanvasGradeDistribution(pasted);
+    expect(dist).toEqual([
+      { name: 'Assignments', weight: 25 },
+      { name: 'Midterm', weight: 30 },
+      { name: 'Final Exam', weight: 45 },
+    ]);
+
+    const auto = buildAutoTemplateFromPaste(pasted);
+    expect(auto).not.toBeNull();
+    expect(auto!.inferredCode).toBe('CMPT 225');
+    expect(auto!.weightSource).toBe('canvas_sidebar');
+    expect(auto!.templatePayload.code).toBe('CMPT 225');
+    expect(auto!.templatePayload.components.map((c) => [c.name, c.weight])).toEqual([
+      ['Assignments', 25],
+      ['Midterm', 30],
+      ['Final Exam', 45],
+    ]);
+    expect(auto!.preview.matched.map((m) => m.componentName)).toEqual([
+      'Assignments',
+      'Midterm',
+    ]);
+  });
+
+  it('infers proportional groups when Canvas paste has no weight sidebar', () => {
+    const pasted = `
+STAT 270
+Assignment 1\tSep 20\t9 / 10
+Assignment 2\tOct 4\t10 / 10
+Midterm 1\tOct 18\t24 / 30
+Midterm 2\tNov 15\t45 / 50
+    `;
+
+    const auto = buildAutoTemplateFromPaste(pasted);
+    expect(auto).not.toBeNull();
+    expect(auto!.inferredCode).toBe('STAT 270');
+    expect(auto!.weightSource).toBe('inferred_from_items');
+    const totalWeight = auto!.templatePayload.components.reduce(
+      (sum, c) => sum + c.weight,
+      0,
+    );
+    expect(totalWeight).toBeCloseTo(100, 1);
+    expect(auto!.preview.matched.length).toBe(3);
   });
 });

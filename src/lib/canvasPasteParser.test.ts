@@ -180,4 +180,77 @@ Total\t100%
       { title: 'WebAssign CA3', earned: 98.4, total: 100 },
     ]);
   });
+
+  it('parses real SFU MATH 150/151 Canvas Cmd+A copy with separate Score/Out of columns and group subtitles', () => {
+    const mathCanvasCopy = `
+MATH 150 D100 Calculus I with Review
+Grades for Student
+Name\tDue\tSubmitted\tStatus\tScore\tOut of
+CA1 - Sections 1.1-1.5, 2.1
+WebAssign CAs\tSep 15 by 11:59pm\tSep 15 at 8:42pm\tClick to test a different score 60\t61
+CA2 - Sections 2.2, 2.3
+WebAssign CAs\tSep 22 by 11:59pm\tSep 22 at 10:11pm\t38\t38
+Quiz 1
+Quizzes\tSep 25 by 11:59pm\t\t8\t8
+Quiz 2
+Quizzes
+Oct 2 by 11:59pm
+Click to test a different score
+7.5
+8
+Midterm 1
+Midterm 1\tOct 7 by 11:59pm\t\t26.5\t30
+Final Exam
+Final Exam\tDec 9 by 11:59pm\t\t-\t100
+
+Assignments are weighted by group:
+Group\tWeight
+WebAssign CAs\t10%
+Quizzes\t10%
+Midterm 1\t15%
+Midterm 2\t20%
+Final Exam\t40%
+Total\t95%
+    `;
+
+    const auto = buildAutoTemplateFromPaste(mathCanvasCopy);
+    expect(auto).not.toBeNull();
+    expect(auto!.preview.parsedItems).toEqual([
+      {
+        title: 'CA1 - Sections 1.1-1.5, 2.1',
+        earned: 60,
+        total: 61,
+        groupName: 'WebAssign CAs',
+      },
+      {
+        title: 'CA2 - Sections 2.2, 2.3',
+        earned: 38,
+        total: 38,
+        groupName: 'WebAssign CAs',
+      },
+      {
+        title: 'Quiz 1',
+        earned: 8,
+        total: 8,
+        groupName: 'Quizzes',
+      },
+      {
+        title: 'Quiz 2',
+        earned: 7.5,
+        total: 8,
+        groupName: 'Quizzes',
+      },
+      {
+        title: 'Midterm 1',
+        earned: 26.5,
+        total: 30,
+        groupName: 'Midterm 1',
+      },
+    ]);
+    expect(auto!.preview.matched.map((m) => m.componentName)).toEqual([
+      'WebAssign CAs',
+      'Quizzes',
+      'Midterm 1',
+    ]);
+  });
 });

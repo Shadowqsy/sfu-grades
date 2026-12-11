@@ -11,6 +11,7 @@ export interface ParsedCanvasPasteItem {
   title: string;
   earned: number;
   total: number;
+  groupName?: string;
 }
 
 export interface MatchedComponentPreview {
@@ -44,7 +45,26 @@ const SKIP_TITLE_RE =
   /^(name|due|submitted|status|score|out of|total|weighted total|current grade|final grade|grade|percent|percentage|average|class average|median|mean|assignments|quizzes|labs|midterm exams|final exam|imported assignments|roll call attendance|attendance|click to test a different score|revert to actual score|show all details|arrange by|apply|print grades|activity|mark|marks|points|weight|group)$/i;
 
 const DATE_OR_META_LINE_RE =
-  /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}\b|^\d{1,2}:\d{2}\s*(am|pm)$|^(late|missing|excused|graded|ungraded|submitted|released|completed|view feedback|view submission|no submission)$/i;
+  /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}\b|^\d{1,2}:\d{2}\s*(am|pm)$|^(late|missing|excused|graded|ungraded|submitted|released|completed|view feedback|view submission|no submission|close|details|comments|rubric)$/i;
+
+const CLEAN_CELL_NOISE_RE =
+  /click to test a different score|revert to actual score|score:\s*/gi;
+
+function isPlainNumber(text: string): boolean {
+  return /^-?\d+(?:\.\d+)?$/.test(text.trim());
+}
+
+function isPositiveNumber(text: string): boolean {
+  if (!/^\d+(?:\.\d+)?$/.test(text.trim())) {
+    return false;
+  }
+  const n = Number(text.trim());
+  return Number.isFinite(n) && n > 0;
+}
+
+function isLikelyYear(n: number): boolean {
+  return Number.isInteger(n) && n >= 2020 && n <= 2035;
+}
 
 function isLikelySummaryTitle(title: string): boolean {
   const t = title.trim();
@@ -127,13 +147,24 @@ export function parseCanvasGradesPaste(
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
 
+  const sidebarGroups = parseCanvasGradeDistribution(rawText);
+  const sidebarGroupNames = new Set(
+    sidebarGroups.map((g) => g.name.trim().toLowerCase()),
+  );
+
   const lines = stripCanvasWeightSidebar(rawLines);
 
   const results: ParsedCanvasPasteItem[] = [];
   const seen = new Map<string, ParsedCanvasPasteItem>();
 
-  const record = (title: string, earned: number, total: number) => {
+  const record = (
+    title: string,
+    earned: number,
+    total: number,
+    groupName?: string,
+  ) => {
     const cleanTitle = title
+      .replace(CLEAN_CELL_NOISE_RE, '')
       .replace(/\s+/g, ' ')
       .replace(/\s*[-–—:]\s*$/, '')
       .trim();
@@ -141,18 +172,26 @@ export function parseCanvasGradesPaste(
       return;
     }
     const key = cleanTitle.toLowerCase();
-    // Avoid duplicating exact same title; prefer first non-zero or latest
     if (!seen.has(key)) {
-      const item: ParsedCanvasPasteItem = { title: cleanTitle, earned, total };
+      const item: ParsedCanvasPasteItem = {
+        title: cleanTitle,
+        earned,
+        total,
+        ...(groupName ? { groupName } : {}),
+      };
       seen.set(key, item);
       results.push(item);
     }
   };
 
   let pendingTitle: string | null = null;
+  let pendingGroup: string | undefined;
 
   for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
+    const line = lines[i].replace(CLEAN_CELL_NOISE_RE, '').trim();
+    if (!line) {
+      continue;
+    }
 
     // 1a. Check "Title: 18/20" format (also supports manual paste of simple lists)
     const colonMatch = line.match(
@@ -162,8 +201,9 @@ export function parseCanvasGradesPaste(
       const earned = Number(colonMatch[2]);
       const total = Number(colonMatch[3]);
       if (Number.isFinite(earned) && Number.isFinite(total) && total > 0) {
-        record(colonMatch[1], earned, total);
+        record(colonMatch[1], earned, total, pendingGroup);
         pendingTitle = null;
+        pendingGroup = undefined;
         continue;
       }
     }
@@ -173,8 +213,9 @@ export function parseCanvasGradesPaste(
     if (colonPctMatch) {
       const pct = Number(colonPctMatch[2]);
       if (Number.isFinite(pct) && pct >= 0 && pct <= 150) {
-        record(colonPctMatch[1], pct, 100);
+        record(colonPctMatch[1], pct, 100, pendingGroup);
         pendingTitle = null;
+        pendingGroup = undefined;
         continue;
       }
     }
@@ -183,22 +224,22 @@ export function parseCanvasGradesPaste(
     if (line.includes('\t')) {
       const cols = line
         .split('\t')
-        .map((c) => c.trim())
+        .map((c) => c.replace(CLEAN_CELL_NOISE_RE, '').trim())
         .filter((c) => c.length > 0);
       if (cols.length >= 2) {
         let foundScore: { earned: number; total: number } | null = null;
-        // First pass: prefer exact earned/total fraction over percentage
+
+        // Pass A: exact "earned / total" or "earned out of total" in one cell or adjacent cells
         for (let c = cols.length - 1; c >= 1; c -= 1) {
           const frac = parseFraction(cols[c]);
           if (frac) {
             foundScore = frac;
             break;
           }
-          // Canvas sometimes splits earned and "/ total" across adjacent cells
           if (
             c >= 2 &&
             /^\/\s*\d+(?:\.\d+)?$/.test(cols[c]) &&
-            /^-?\d+(?:\.\d+)?$/.test(cols[c - 1])
+            isPlainNumber(cols[c - 1])
           ) {
             const earned = Number(cols[c - 1]);
             const total = Number(cols[c].replace(/^\/\s*/, ''));
@@ -208,7 +249,27 @@ export function parseCanvasGradesPaste(
             }
           }
         }
-        // Second pass: fall back to percentage-only cell (e.g. "Lab 1\t95%")
+
+        // Pass B: Canvas separate "Score" and "Out of" columns (two adjacent plain numbers, e.g. "60\t61" or "26.5\t30")
+        if (!foundScore) {
+          for (let c = cols.length - 1; c >= 2; c -= 1) {
+            if (isPositiveNumber(cols[c]) && isPlainNumber(cols[c - 1])) {
+              const earned = Number(cols[c - 1]);
+              const total = Number(cols[c]);
+              if (
+                Number.isFinite(earned) &&
+                Number.isFinite(total) &&
+                total > 0 &&
+                !isLikelyYear(total)
+              ) {
+                foundScore = { earned, total };
+                break;
+              }
+            }
+          }
+        }
+
+        // Pass C: percentage-only cell (e.g. "Lab 1\t95%")
         if (!foundScore) {
           for (let c = cols.length - 1; c >= 1; c -= 1) {
             const pct = parsePercentage(cols[c]);
@@ -218,9 +279,35 @@ export function parseCanvasGradesPaste(
             }
           }
         }
+
         if (foundScore) {
-          record(cols[0], foundScore.earned, foundScore.total);
+          // Canvas often puts the assignment title on the line BEFORE the tab-separated row,
+          // and puts the assignment group name (e.g. "WebAssign CAs", "Quizzes") in cols[0].
+          const col0Lower = cols[0].toLowerCase();
+          const col0IsGroupOrMeta =
+            sidebarGroupNames.has(col0Lower) ||
+            isLikelySummaryTitle(cols[0]) ||
+            DATE_OR_META_LINE_RE.test(cols[0]);
+
+          if (pendingTitle && col0IsGroupOrMeta) {
+            record(
+              pendingTitle,
+              foundScore.earned,
+              foundScore.total,
+              sidebarGroupNames.has(col0Lower) ? cols[0] : pendingGroup,
+            );
+          } else {
+            record(cols[0], foundScore.earned, foundScore.total, pendingGroup);
+          }
           pendingTitle = null;
+          pendingGroup = undefined;
+          continue;
+        }
+
+        // Ungraded Canvas row (e.g. "Final Exam\tDec 9\t-\t100"): clear pendingTitle so it doesn't bleed into the next row
+        if (cols.some((c) => c === '-' || /^-\s*\/\s*\d+/.test(c))) {
+          pendingTitle = null;
+          pendingGroup = undefined;
           continue;
         }
       }
@@ -229,7 +316,6 @@ export function parseCanvasGradesPaste(
     // 3a. Multi-line block: fraction score line following a title line
     const inlineFrac = parseFraction(line);
     if (inlineFrac) {
-      // Check if title is on the same line before the fraction
       const prefix = line
         .replace(
           /(-?\d+(?:\.\d+)?)\s*(?:\/|out of)\s*(\d+(?:\.\d+)?).*$/i,
@@ -238,11 +324,13 @@ export function parseCanvasGradesPaste(
         .replace(/score\s*:?$/i, '')
         .trim();
       if (prefix && !isLikelySummaryTitle(prefix)) {
-        record(prefix, inlineFrac.earned, inlineFrac.total);
+        record(prefix, inlineFrac.earned, inlineFrac.total, pendingGroup);
         pendingTitle = null;
+        pendingGroup = undefined;
       } else if (pendingTitle) {
-        record(pendingTitle, inlineFrac.earned, inlineFrac.total);
+        record(pendingTitle, inlineFrac.earned, inlineFrac.total, pendingGroup);
         pendingTitle = null;
+        pendingGroup = undefined;
       }
       continue;
     }
@@ -252,8 +340,9 @@ export function parseCanvasGradesPaste(
     if (standalonePct) {
       const pct = Number(standalonePct[1]);
       if (pendingTitle && Number.isFinite(pct) && pct >= 0 && pct <= 150) {
-        record(pendingTitle, pct, 100);
+        record(pendingTitle, pct, 100, pendingGroup);
         pendingTitle = null;
+        pendingGroup = undefined;
       }
       continue;
     }
@@ -263,15 +352,16 @@ export function parseCanvasGradesPaste(
     if (spacedPct) {
       const pct = Number(spacedPct[2]);
       if (Number.isFinite(pct) && pct >= 0 && pct <= 150) {
-        record(spacedPct[1], pct, 100);
+        record(spacedPct[1], pct, 100, pendingGroup);
         pendingTitle = null;
+        pendingGroup = undefined;
         continue;
       }
     }
 
-    // 4. Split earned on one line, "/ total" on next line (Safari/Firefox Canvas copy)
+    // 4a. Split earned on one line, "/ total" on next line (Safari/Firefox Canvas copy)
     if (
-      /^-?\d+(?:\.\d+)?$/.test(line) &&
+      isPlainNumber(line) &&
       i + 1 < lines.length &&
       /^\/\s*\d+(?:\.\d+)?$/.test(lines[i + 1])
     ) {
@@ -283,21 +373,58 @@ export function parseCanvasGradesPaste(
         Number.isFinite(total) &&
         total > 0
       ) {
-        record(pendingTitle, earned, total);
+        record(pendingTitle, earned, total, pendingGroup);
         pendingTitle = null;
+        pendingGroup = undefined;
         i += 1;
         continue;
       }
     }
 
-    // 5. Remember candidate assignment title for upcoming score lines
+    // 4b. Multi-line Canvas "Score" then "Out of" on consecutive lines (e.g. "26.5\n30")
+    if (
+      pendingTitle &&
+      isPlainNumber(line) &&
+      i + 1 < lines.length &&
+      isPositiveNumber(lines[i + 1])
+    ) {
+      const earned = Number(line);
+      const total = Number(lines[i + 1]);
+      if (
+        Number.isFinite(earned) &&
+        Number.isFinite(total) &&
+        total > 0 &&
+        !isLikelyYear(earned) &&
+        !isLikelyYear(total)
+      ) {
+        record(pendingTitle, earned, total, pendingGroup);
+        pendingTitle = null;
+        pendingGroup = undefined;
+        i += 1;
+        continue;
+      }
+    }
+
+    // Clear pendingTitle on explicit ungraded "-" line
+    if (line === '-' || /^-\s*\/\s*\d+/.test(line)) {
+      pendingTitle = null;
+      pendingGroup = undefined;
+      continue;
+    }
+
+    // 5. Remember candidate assignment title (do not overwrite with a Canvas group subtitle!)
+    if (pendingTitle && sidebarGroupNames.has(line.toLowerCase())) {
+      pendingGroup = line;
+      continue;
+    }
+
     if (
       !isLikelySummaryTitle(line) &&
-      !/^-\s*\/\s*\d+/.test(line) &&
       !/^\/\s*\d+/.test(line) &&
-      !/^-?\d+(?:\.\d+)?$/.test(line)
+      !isPlainNumber(line)
     ) {
       pendingTitle = line;
+      pendingGroup = undefined;
     }
   }
 
@@ -308,9 +435,17 @@ function normalizeText(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-function scoreComponentMatch(componentName: string, itemTitle: string): number {
+function scoreComponentMatch(
+  componentName: string,
+  itemTitle: string,
+  groupName?: string,
+): number {
   const comp = normalizeText(componentName);
   const title = normalizeText(itemTitle);
+
+  if (groupName && normalizeText(groupName) === comp) {
+    return 100;
+  }
 
   if (title === comp) {
     return 100;
@@ -405,7 +540,7 @@ export function buildCanvasPastePreview(
     let bestScore = 0;
 
     for (const comp of course.components) {
-      const s = scoreComponentMatch(comp.name, item.title);
+      const s = scoreComponentMatch(comp.name, item.title, item.groupName);
       if (s > bestScore) {
         bestScore = s;
         bestCompId = comp.id;

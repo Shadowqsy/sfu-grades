@@ -7,6 +7,7 @@ import {
   Layers,
   Plus,
   Search,
+  Sparkles,
   Users,
 } from 'lucide-react';
 import type { CourseTemplate, RoomSnapshot } from '../../shared/types';
@@ -16,6 +17,10 @@ import {
   sortTermsDescending,
   termSortKey,
 } from '../lib/compareUtils';
+import {
+  SFU_COURSE_PRESETS,
+  type SfuCoursePreset,
+} from '../lib/sfuCoursePresets';
 
 export interface CourseLibraryViewProps {
   snapshot: RoomSnapshot;
@@ -24,6 +29,7 @@ export interface CourseLibraryViewProps {
   onOpenCourse: (courseId: string) => void;
   onAddCourse: () => void;
   onEditCourse?: (course: CourseTemplate) => void;
+  onImportPresets?: (presets: SfuCoursePreset[]) => Promise<void> | void;
 }
 
 const SEGMENT_COLORS = [
@@ -53,10 +59,12 @@ export function CourseLibraryView({
   onOpenCourse,
   onAddCourse,
   onEditCourse,
+  onImportPresets,
 }: CourseLibraryViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTerm, setSelectedTerm] = useState('ALL');
   const [joiningCourseId, setJoiningCourseId] = useState<string | null>(null);
+  const [importingPresetId, setImportingPresetId] = useState<string | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const terms = useMemo(() => {
@@ -116,6 +124,45 @@ export function CourseLibraryView({
     }
   };
 
+  const existingCourseKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const c of snapshot.courses) {
+      keys.add(`${c.code.trim().toUpperCase()}::${c.term.trim().toLowerCase()}`);
+    }
+    return keys;
+  }, [snapshot.courses]);
+
+  const missingPresets = useMemo(
+    () =>
+      SFU_COURSE_PRESETS.filter(
+        (p) =>
+          !existingCourseKeys.has(
+            `${p.code.trim().toUpperCase()}::${p.term.trim().toLowerCase()}`,
+          ),
+      ),
+    [existingCourseKeys],
+  );
+
+  const handleImportPresetBatch = async (
+    key: string,
+    presets: SfuCoursePreset[],
+  ) => {
+    if (!onImportPresets || presets.length === 0) {
+      return;
+    }
+    setJoinError(null);
+    setImportingPresetId(key);
+    try {
+      await onImportPresets(presets);
+    } catch (err) {
+      setJoinError(
+        err instanceof Error ? err.message : 'Failed to add course template.',
+      );
+    } finally {
+      setImportingPresetId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Row */}
@@ -145,6 +192,105 @@ export function CourseLibraryView({
           <span>New Course Template</span>
         </button>
       </div>
+
+      {/* Built-in Fall 2026 SFU Syllabus Presets */}
+      {onImportPresets && (
+        <div className="rounded-2xl border border-rose-500/25 bg-gradient-to-br from-rose-950/30 via-slate-900/90 to-slate-900/90 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-rose-400" />
+                <h2 className="text-sm font-semibold text-slate-100">
+                  Your SFU Fall 2026 Syllabus Templates
+                </h2>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Pre-configured from your class syllabi — add any course (or all
+                4 at once) to share with friends in this room.
+              </p>
+            </div>
+            {missingPresets.length > 0 && (
+              <button
+                type="button"
+                disabled={importingPresetId !== null}
+                onClick={() =>
+                  void handleImportPresetBatch('all', missingPresets)
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>
+                  {importingPresetId === 'all'
+                    ? 'Adding...'
+                    : `Add All ${missingPresets.length} Courses`}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {SFU_COURSE_PRESETS.map((preset) => {
+              const alreadyAdded = existingCourseKeys.has(
+                `${preset.code.trim().toUpperCase()}::${preset.term.trim().toLowerCase()}`,
+              );
+              const isAdding =
+                importingPresetId === preset.id ||
+                (importingPresetId === 'all' && !alreadyAdded);
+              return (
+                <div
+                  key={preset.id}
+                  className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3.5"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-slate-100">
+                        {preset.code}
+                      </span>
+                      <span className="rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                        {preset.units}u
+                      </span>
+                    </div>
+                    <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
+                      {preset.title}
+                    </p>
+                    <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                      {preset.components
+                        .map((c) => `${c.name} ${c.weight}%`)
+                        .join(' · ')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={alreadyAdded || importingPresetId !== null}
+                    onClick={() =>
+                      void handleImportPresetBatch(preset.id, [preset])
+                    }
+                    className={`mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                      alreadyAdded
+                        ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                        : 'border border-slate-700 bg-slate-900 text-slate-200 hover:border-rose-500/60 hover:bg-rose-600/20 hover:text-white'
+                    } disabled:cursor-not-allowed`}
+                  >
+                    {alreadyAdded ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        <span>In Room</span>
+                      </>
+                    ) : isAdding ? (
+                      <span>Adding...</span>
+                    ) : (
+                      <>
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Add &amp; Join</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Filter & Search Bar */}
       {snapshot.courses.length > 0 && (

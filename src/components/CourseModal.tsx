@@ -21,6 +21,10 @@ import {
   LETTER_GRADE_ORDER,
   getPresetCutoffs,
 } from '../../shared/sfuGrading';
+import {
+  SFU_COURSE_PRESETS,
+  type SfuCoursePreset,
+} from '../lib/sfuCoursePresets';
 
 export interface CourseFormData {
   code: string;
@@ -92,6 +96,25 @@ export function CourseModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const applyCoursePreset = (preset: SfuCoursePreset) => {
+    setCode(preset.code);
+    setTitle(preset.title);
+    setTerm(preset.term);
+    setUnits(preset.units);
+    setCutoffPreset(preset.cutoffPreset);
+    setCutoffs(getPresetCutoffs(preset.cutoffPreset));
+    setShowCutoffEditor(false);
+    setComponents(
+      preset.components.map((comp) => ({
+        id: createComponentId(),
+        name: comp.name,
+        weight: String(comp.weight),
+        dropLowest: comp.dropLowest ? String(comp.dropLowest) : '0',
+      })),
+    );
+    setError(null);
+  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -370,6 +393,35 @@ export function CourseModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6 p-6">
+          {!initialCourse && (
+            <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Quick-Fill SFU Templates (Fall 2026)
+                </span>
+                <span className="text-[10px] text-slate-500">
+                  Preloads exact syllabus weights
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {SFU_COURSE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyCoursePreset(preset)}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                      code.trim().toUpperCase() === preset.code
+                        ? 'border-rose-500 bg-rose-600/20 text-rose-200'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-rose-500/60 hover:text-white'
+                    }`}
+                  >
+                    {preset.code}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {error && (
             <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-950/40 px-4 py-3 text-xs text-rose-200">
               <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />

@@ -37,6 +37,10 @@ import {
   decodeSharePayload,
   mergeImportedSnapshot,
 } from './lib/shareCodec';
+import {
+  buildPresetCoursePayload,
+  type SfuCoursePreset,
+} from './lib/sfuCoursePresets';
 import { RoomGate } from './components/RoomGate';
 import { MyGradesView } from './components/MyGradesView';
 import {
@@ -969,6 +973,78 @@ export default function App() {
     [activeStore, editingCourseId, refreshActiveRoom, showBanner, snapshot],
   );
 
+  const handleImportPresetCourses = useCallback(
+    async (presets: SfuCoursePreset[]) => {
+      if (!snapshot || !activeMemberId || presets.length === 0) {
+        return;
+      }
+      const targetRoomCode = snapshot.room.code;
+      const existingKeys = new Set(
+        snapshot.courses.map(
+          (c) => `${c.code.trim().toUpperCase()}::${c.term.trim().toLowerCase()}`,
+        ),
+      );
+      const toCreate = presets.filter(
+        (p) =>
+          !existingKeys.has(
+            `${p.code.trim().toUpperCase()}::${p.term.trim().toLowerCase()}`,
+          ),
+      );
+      if (toCreate.length === 0) {
+        showBanner('info', 'Those course templates are already in your room.');
+        return;
+      }
+
+      setBusy(true);
+      roomRequestSeqRef.current += 1;
+      const createdCourses: CourseTemplate[] = [];
+      const createdEnrollments: Enrollment[] = [];
+      try {
+        for (const preset of toCreate) {
+          const payload = buildPresetCoursePayload(preset);
+          const created = await activeStore.createCourse(targetRoomCode, payload);
+          const enrollment = await activeStore.upsertEnrollment(targetRoomCode, {
+            memberId: activeMemberId,
+            courseTemplateId: created.id,
+            mode: 'components',
+            scores: {},
+            visibility: 'components',
+          });
+          createdCourses.push(created);
+          createdEnrollments.push(enrollment);
+        }
+
+        roomRequestSeqRef.current += 1;
+        setSnapshot((prev) =>
+          prev && prev.room.code === targetRoomCode
+            ? {
+                ...prev,
+                courses: [...prev.courses, ...createdCourses],
+                enrollments: [...prev.enrollments, ...createdEnrollments],
+              }
+            : prev,
+        );
+        await refreshActiveRoom({ silent: true });
+        showBanner(
+          'success',
+          createdCourses.length === 1
+            ? `Added ${createdCourses[0].code} template to your room.`
+            : `Added ${createdCourses.length} SFU course templates (${createdCourses.map((c) => c.code).join(', ')}).`,
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Failed to add course template.';
+        showBanner('error', msg);
+        throw err;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [activeMemberId, activeStore, refreshActiveRoom, showBanner, snapshot],
+  );
+
   const handleJoinCourse = useCallback(
     async (courseId: string, openImmediately = false) => {
       if (!snapshot || !activeMemberId) {
@@ -1637,6 +1713,7 @@ export default function App() {
               setCourseModalTarget(course);
               setCourseModalOpen(true);
             }}
+            onImportPresets={handleImportPresetCourses}
           />
         )}
       </main>

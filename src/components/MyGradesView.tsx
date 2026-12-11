@@ -12,7 +12,6 @@ import {
   Layers,
   Lock,
   Plus,
-  RefreshCw,
   Users,
 } from 'lucide-react';
 import type {
@@ -35,8 +34,7 @@ export interface MyGradesViewProps {
   onJoinCourse?: () => void;
   onQuickJoinCourse?: (courseId: string) => Promise<void> | void;
   onEditCourse?: (course: CourseTemplate) => void;
-  onPullCanvasGrades?: (refresh: boolean) => Promise<void> | void;
-  pullingCanvas?: boolean;
+  onOpenCanvasImport?: () => void;
 }
 
 interface EnrolledCourseItem {
@@ -142,8 +140,7 @@ export function MyGradesView({
   onJoinCourse,
   onQuickJoinCourse,
   onEditCourse,
-  onPullCanvasGrades,
-  pullingCanvas = false,
+  onOpenCanvasImport,
 }: MyGradesViewProps) {
   const [internalTerm, setInternalTerm] = useState('ALL');
   const [joiningCourseId, setJoiningCourseId] = useState<string | null>(null);
@@ -308,33 +305,15 @@ export function MyGradesView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {onPullCanvasGrades && (
-            <div className="inline-flex items-stretch overflow-hidden rounded-xl border border-emerald-500/35 bg-emerald-950/40 shadow-sm">
-              <button
-                type="button"
-                disabled={pullingCanvas}
-                onClick={() => void onPullCanvasGrades(false)}
-                title="Import latest scraped Canvas grades from Desktop/All Classes ANTI"
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/15 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <CloudDownload className="h-4 w-4 text-emerald-400" />
-                <span>
-                  {pullingCanvas ? 'Pulling Canvas...' : 'Pull from Canvas'}
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={pullingCanvas}
-                onClick={() => void onPullCanvasGrades(true)}
-                title="Run the All Classes ANTI Canvas scraper live, then import fresh grades"
-                aria-label="Live refresh from Canvas scraper"
-                className="inline-flex items-center justify-center border-l border-emerald-500/25 px-2.5 text-emerald-300 transition hover:bg-emerald-500/20 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${pullingCanvas ? 'animate-spin' : ''}`}
-                />
-              </button>
-            </div>
+          {onOpenCanvasImport && (
+            <button
+              type="button"
+              onClick={onOpenCanvasImport}
+              className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-950/40 px-4 py-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/15"
+            >
+              <CloudDownload className="h-4 w-4 text-emerald-400" />
+              <span>Import from Canvas</span>
+            </button>
           )}
           {onJoinCourse && (
             <button

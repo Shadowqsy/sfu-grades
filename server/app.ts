@@ -24,6 +24,7 @@ import {
   readCanvasGradeBreakdown,
   runCanvasScraperScript,
 } from './canvasSync';
+import { pullCanvasGradesWithToken } from './canvasTokenSync';
 import {
   DuplicateRoomCodeError,
   GradeDatabase,
@@ -301,6 +302,23 @@ export function createApp(dbPath = './sfu-grades.db'): AppInstance {
       next(err);
     }
   });
+
+  app.post(
+    '/api/canvas/token-pull',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const body =
+          req.body && typeof req.body === 'object'
+            ? (req.body as Record<string, unknown>)
+            : {};
+        const token = typeof body.token === 'string' ? body.token : '';
+        const data = await pullCanvasGradesWithToken(token);
+        res.json(data);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   app.post('/api/rooms', (req: Request, res: Response) => {
     const body = requireBodyObject(req.body);

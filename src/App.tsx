@@ -26,7 +26,12 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import type { CourseTemplate, Enrollment, RoomSnapshot } from '../shared/types';
+import type {
+  ComponentScore,
+  CourseTemplate,
+  Enrollment,
+  RoomSnapshot,
+} from '../shared/types';
 import type { CanvasPullResponse } from '../shared/canvasTypes';
 import {
   LocalGradeStore,
@@ -55,6 +60,7 @@ import {
 } from './components/ComponentEditor';
 import { CourseModal, type CourseFormData } from './components/CourseModal';
 import { ShareModal, extractShareCode } from './components/ShareModal';
+import { CanvasImportModal } from './components/CanvasImportModal';
 import { CourseLibraryView } from './components/CourseLibraryView';
 import { WrappedView } from './components/WrappedView';
 
@@ -206,6 +212,8 @@ export default function App() {
 
   const [showRoomGate, setShowRoomGate] = useState<boolean>(false);
   const [showShareModal, setShowShareModal] = useState<boolean>(false);
+  const [showCanvasImportModal, setShowCanvasImportModal] =
+    useState<boolean>(false);
   const [courseModalOpen, setCourseModalOpen] = useState<boolean>(false);
   const [courseModalTarget, setCourseModalTarget] =
     useState<CourseTemplate | null>(null);
@@ -1052,135 +1060,199 @@ export default function App() {
     [activeMemberId, activeStore, refreshActiveRoom, showBanner, snapshot],
   );
 
-  const handlePullCanvasGrades = useCallback(
-    async (refresh: boolean) => {
-      if (!snapshot || !activeMemberId || pullingCanvas) {
+  const applyPulledCanvasCourses = useCallback(
+    async (pulled: CanvasPullResponse, verb: string) => {
+      if (!snapshot || !activeMemberId) {
+        return;
+      }
+      if (!pulled.courses || pulled.courses.length === 0) {
+        showBanner('info', 'No graded courses were returned from Canvas.');
+        return;
+      }
+
+      const targetRoomCode = snapshot.room.code;
+      roomRequestSeqRef.current += 1;
+      const workingCourses = [...snapshot.courses];
+      const workingEnrollments = [...snapshot.enrollments];
+      const syncedCodes: string[] = [];
+
+      for (const canvasCourse of pulled.courses) {
+        let courseTemplate = findMatchingCourseTemplate(
+          workingCourses,
+          canvasCourse,
+        );
+        if (!courseTemplate) {
+          const createPayload = buildCourseTemplateFromCanvas(canvasCourse);
+          courseTemplate = await activeStore.createCourse(
+            targetRoomCode,
+            createPayload,
+          );
+          workingCourses.push(courseTemplate);
+        }
+
+        const existingEnrollment = workingEnrollments.find(
+          (e) =>
+            e.memberId === activeMemberId &&
+            e.courseTemplateId === courseTemplate.id,
+        );
+        const mergedScores = mapCanvasCourseToScores(
+          courseTemplate,
+          canvasCourse,
+          existingEnrollment?.scores ?? {},
+        );
+
+        const savedEnrollment = await activeStore.upsertEnrollment(
+          targetRoomCode,
+          {
+            memberId: activeMemberId,
+            courseTemplateId: courseTemplate.id,
+            mode: 'components',
+            scores: mergedScores,
+            visibility: existingEnrollment?.visibility ?? 'components',
+          },
+        );
+
+        const idx = workingEnrollments.findIndex(
+          (e) => e.id === savedEnrollment.id,
+        );
+        if (idx >= 0) {
+          workingEnrollments[idx] = savedEnrollment;
+        } else {
+          workingEnrollments.push(savedEnrollment);
+        }
+        syncedCodes.push(courseTemplate.code);
+      }
+
+      roomRequestSeqRef.current += 1;
+      setSnapshot((prev) =>
+        prev && prev.room.code === targetRoomCode
+          ? {
+              ...prev,
+              courses: workingCourses,
+              enrollments: workingEnrollments,
+            }
+          : prev,
+      );
+      await refreshActiveRoom({ silent: true });
+      showBanner(
+        'success',
+        `${verb} Canvas grades for ${syncedCodes.length} course${syncedCodes.length === 1 ? '' : 's'} (${syncedCodes.join(', ')}).`,
+      );
+    },
+    [activeMemberId, activeStore, refreshActiveRoom, showBanner, snapshot],
+  );
+
+  const handleImportPastedCanvasScores = useCallback(
+    async (
+      courseId: string,
+      scores: Record<string, ComponentScore | null>,
+      matchedCount: number,
+    ) => {
+      if (!snapshot || !activeMemberId) {
         return;
       }
       const targetRoomCode = snapshot.room.code;
+      const existingEnrollment = snapshot.enrollments.find(
+        (e) =>
+          e.memberId === activeMemberId && e.courseTemplateId === courseId,
+      );
+      const course = snapshot.courses.find((c) => c.id === courseId);
+      roomRequestSeqRef.current += 1;
+      const saved = await activeStore.upsertEnrollment(targetRoomCode, {
+        memberId: activeMemberId,
+        courseTemplateId: courseId,
+        mode: 'components',
+        scores,
+        visibility: existingEnrollment?.visibility ?? 'components',
+      });
+      roomRequestSeqRef.current += 1;
+      setSnapshot((prev) => {
+        if (!prev || prev.room.code !== targetRoomCode) {
+          return prev;
+        }
+        const exists = prev.enrollments.some((e) => e.id === saved.id);
+        return {
+          ...prev,
+          enrollments: exists
+            ? prev.enrollments.map((e) => (e.id === saved.id ? saved : e))
+            : [...prev.enrollments, saved],
+        };
+      });
+      await refreshActiveRoom({ silent: true });
+      showBanner(
+        'success',
+        `Imported ${matchedCount} component${matchedCount === 1 ? '' : 's'} into ${course?.code ?? 'your course'} from Canvas.`,
+      );
+    },
+    [activeMemberId, activeStore, refreshActiveRoom, showBanner, snapshot],
+  );
+
+  const handlePullCanvasWithToken = useCallback(
+    async (token: string) => {
+      if (!snapshot || !activeMemberId || pullingCanvas) {
+        return;
+      }
       setPullingCanvas(true);
       try {
-        let res: Response;
-        try {
-          res = await fetch('/api/canvas/pull', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ refresh }),
-          });
-        } catch {
-          showBanner(
-            'error',
-            'Local Canvas sync bridge is offline. Start the app with `npm run dev` (not `dev:web`) to pull from Desktop/All Classes ANTI.',
-          );
-          return;
-        }
-
+        const res = await fetch('/api/canvas/token-pull', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token }),
+        });
         const payload = (await res.json().catch(() => null)) as
           | CanvasPullResponse
           | { error?: string }
           | null;
-
         if (!res.ok) {
-          const message =
+          throw new Error(
             payload && 'error' in payload && typeof payload.error === 'string'
               ? payload.error
-              : `Canvas pull failed (HTTP ${res.status}).`;
-          showBanner('error', message);
-          return;
+              : `Canvas API pull failed (HTTP ${res.status}).`,
+          );
         }
-
-        const pulled = payload as CanvasPullResponse;
-        if (!pulled.courses || pulled.courses.length === 0) {
-          showBanner('info', 'No graded courses were returned from Canvas.');
-          return;
-        }
-
-        roomRequestSeqRef.current += 1;
-        const workingCourses = [...snapshot.courses];
-        const workingEnrollments = [...snapshot.enrollments];
-        const syncedCodes: string[] = [];
-
-        for (const canvasCourse of pulled.courses) {
-          let courseTemplate = findMatchingCourseTemplate(
-            workingCourses,
-            canvasCourse,
-          );
-          if (!courseTemplate) {
-            const createPayload = buildCourseTemplateFromCanvas(canvasCourse);
-            courseTemplate = await activeStore.createCourse(
-              targetRoomCode,
-              createPayload,
-            );
-            workingCourses.push(courseTemplate);
-          }
-
-          const existingEnrollment = workingEnrollments.find(
-            (e) =>
-              e.memberId === activeMemberId &&
-              e.courseTemplateId === courseTemplate.id,
-          );
-          const mergedScores = mapCanvasCourseToScores(
-            courseTemplate,
-            canvasCourse,
-            existingEnrollment?.scores ?? {},
-          );
-
-          const savedEnrollment = await activeStore.upsertEnrollment(
-            targetRoomCode,
-            {
-              memberId: activeMemberId,
-              courseTemplateId: courseTemplate.id,
-              mode: 'components',
-              scores: mergedScores,
-              visibility: existingEnrollment?.visibility ?? 'components',
-            },
-          );
-
-          const idx = workingEnrollments.findIndex(
-            (e) => e.id === savedEnrollment.id,
-          );
-          if (idx >= 0) {
-            workingEnrollments[idx] = savedEnrollment;
-          } else {
-            workingEnrollments.push(savedEnrollment);
-          }
-          syncedCodes.push(courseTemplate.code);
-        }
-
-        roomRequestSeqRef.current += 1;
-        setSnapshot((prev) =>
-          prev && prev.room.code === targetRoomCode
-            ? {
-                ...prev,
-                courses: workingCourses,
-                enrollments: workingEnrollments,
-              }
-            : prev,
-        );
-        await refreshActiveRoom({ silent: true });
-        showBanner(
-          'success',
-          `${refresh ? 'Live-scraped & pulled' : 'Pulled'} Canvas grades for ${syncedCodes.length} courses (${syncedCodes.join(', ')}).`,
-        );
-      } catch (err) {
-        showBanner(
-          'error',
-          err instanceof Error
-            ? err.message
-            : 'Failed to import Canvas grades.',
+        await applyPulledCanvasCourses(
+          payload as CanvasPullResponse,
+          'Pulled',
         );
       } finally {
         setPullingCanvas(false);
       }
     },
-    [
-      activeMemberId,
-      activeStore,
-      pullingCanvas,
-      refreshActiveRoom,
-      showBanner,
-      snapshot,
-    ],
+    [activeMemberId, applyPulledCanvasCourses, pullingCanvas, snapshot],
+  );
+
+  const handlePullCanvasGrades = useCallback(
+    async (refresh: boolean) => {
+      if (!snapshot || !activeMemberId || pullingCanvas) {
+        return;
+      }
+      setPullingCanvas(true);
+      try {
+        const res = await fetch('/api/canvas/pull', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh }),
+        });
+        const payload = (await res.json().catch(() => null)) as
+          | CanvasPullResponse
+          | { error?: string }
+          | null;
+        if (!res.ok) {
+          throw new Error(
+            payload && 'error' in payload && typeof payload.error === 'string'
+              ? payload.error
+              : `Canvas pull failed (HTTP ${res.status}).`,
+          );
+        }
+        await applyPulledCanvasCourses(
+          payload as CanvasPullResponse,
+          refresh ? 'Live-scraped & pulled' : 'Pulled',
+        );
+      } finally {
+        setPullingCanvas(false);
+      }
+    },
+    [activeMemberId, applyPulledCanvasCourses, pullingCanvas, snapshot],
   );
 
   const handleJoinCourse = useCallback(
@@ -1742,7 +1814,7 @@ export default function App() {
           <RoomGate
             mode={mode}
             onModeChange={handleModeChange}
-            serverOnline={serverOnline}
+            serverOnline={serverOnline === true}
             onCheckServerHealth={handleCheckServerHealth}
             snapshot={snapshot}
             activeMemberId={activeMemberId}
@@ -1801,8 +1873,7 @@ export default function App() {
                 setCourseModalTarget(course);
                 setCourseModalOpen(true);
               }}
-              onPullCanvasGrades={handlePullCanvasGrades}
-              pullingCanvas={pullingCanvas}
+              onOpenCanvasImport={() => setShowCanvasImportModal(true)}
             />
           )
         ) : activeTab === 'compare' ? (
@@ -1880,6 +1951,20 @@ export default function App() {
           activeMemberId={activeMemberId}
           onClose={() => setShowShareModal(false)}
           onImportSnapshot={handleImportInShareModal}
+        />
+      )}
+
+      {/* Friend-Friendly Canvas Import Modal (Paste / API Token / Local Scraper) */}
+      {snapshot && activeMemberId && (
+        <CanvasImportModal
+          isOpen={showCanvasImportModal}
+          snapshot={snapshot}
+          activeMemberId={activeMemberId}
+          serverOnline={serverOnline === true}
+          onClose={() => setShowCanvasImportModal(false)}
+          onImportPastedScores={handleImportPastedCanvasScores}
+          onPullWithToken={handlePullCanvasWithToken}
+          onPullLocalScraper={handlePullCanvasGrades}
         />
       )}
     </div>

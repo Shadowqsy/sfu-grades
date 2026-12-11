@@ -17,6 +17,7 @@ import {
   Download,
   GraduationCap,
   HardDrive,
+  Palette,
   RefreshCw,
   Server,
   Share2,
@@ -64,6 +65,7 @@ import { ShareModal, extractShareCode } from './components/ShareModal';
 import { CanvasImportModal } from './components/CanvasImportModal';
 import { CourseLibraryView } from './components/CourseLibraryView';
 import { WrappedView } from './components/WrappedView';
+import { ShareCardView } from './components/ShareCardView';
 
 const CompareView = lazy(() =>
   import('./components/CompareView').then((mod) => ({
@@ -74,7 +76,7 @@ const CompareView = lazy(() =>
 const UI_STATE_STORAGE_KEY = 'sfu_grades_ui_state_v1';
 
 type StoreMode = 'local' | 'server';
-type AppTab = 'grades' | 'compare' | 'wrapped' | 'library';
+type AppTab = 'grades' | 'compare' | 'wrapped' | 'share' | 'library';
 
 interface PersistedUiState {
   mode: StoreMode;
@@ -105,6 +107,7 @@ const NAV_TABS: Array<{
   { id: 'grades', label: 'My Grades', icon: GraduationCap },
   { id: 'compare', label: 'Compare Friends', icon: Users },
   { id: 'wrapped', label: 'Grade Wrapped', icon: Sparkles },
+  { id: 'share', label: 'Share Card', icon: Palette },
   { id: 'library', label: 'Course Library', icon: BookOpen },
 ];
 
@@ -1962,6 +1965,11 @@ export default function App() {
             onOpenMyGrades={() => handleTabSwitch('grades')}
             onOpenCourseLibrary={() => handleTabSwitch('library')}
             onLoadSampleData={handleLoadSampleData}
+          />
+        ) : activeTab === 'share' ? (
+          <ShareCardView
+            snapshot={snapshot}
+            activeMemberId={activeMemberId}
           />
         ) : (
           <CourseLibraryView

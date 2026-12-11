@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Server,
   Share2,
+  Sparkles,
   Users,
   Wifi,
   WifiOff,
@@ -45,6 +46,7 @@ import {
 import { CourseModal, type CourseFormData } from './components/CourseModal';
 import { ShareModal, extractShareCode } from './components/ShareModal';
 import { CourseLibraryView } from './components/CourseLibraryView';
+import { WrappedView } from './components/WrappedView';
 
 const CompareView = lazy(() =>
   import('./components/CompareView').then((mod) => ({
@@ -55,7 +57,7 @@ const CompareView = lazy(() =>
 const UI_STATE_STORAGE_KEY = 'sfu_grades_ui_state_v1';
 
 type StoreMode = 'local' | 'server';
-type AppTab = 'grades' | 'compare' | 'library';
+type AppTab = 'grades' | 'compare' | 'wrapped' | 'library';
 
 interface PersistedUiState {
   mode: StoreMode;
@@ -85,6 +87,7 @@ const NAV_TABS: Array<{
 }> = [
   { id: 'grades', label: 'My Grades', icon: GraduationCap },
   { id: 'compare', label: 'Compare Friends', icon: Users },
+  { id: 'wrapped', label: 'Grade Wrapped', icon: Sparkles },
   { id: 'library', label: 'Course Library', icon: BookOpen },
 ];
 
@@ -1444,6 +1447,18 @@ export default function App() {
               onJoinCourse={(courseId) => handleJoinCourse(courseId, false)}
             />
           </Suspense>
+        ) : activeTab === 'wrapped' ? (
+          <WrappedView
+            snapshot={snapshot}
+            activeMemberId={activeMemberId}
+            onAddCourse={() => {
+              setCourseModalTarget(null);
+              setCourseModalOpen(true);
+            }}
+            onOpenMyGrades={() => handleTabSwitch('grades')}
+            onOpenCourseLibrary={() => handleTabSwitch('library')}
+            onLoadSampleData={handleLoadSampleData}
+          />
         ) : (
           <CourseLibraryView
             snapshot={snapshot}

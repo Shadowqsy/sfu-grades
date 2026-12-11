@@ -324,7 +324,11 @@ export function ComponentEditor({
   const [confirmDrop, setConfirmDrop] = useState(false);
 
   const draftRef = useRef<DraftState>(draft);
+  const editSeqRef = useRef(0);
+  const savedSeqRef = useRef(0);
+  const inFlightCountRef = useRef(0);
   const lastSyncedIdRef = useRef(enrollment.id);
+  const lastSyncedUpdatedAtRef = useRef(enrollment.updatedAt);
   const lastSyncedStampRef = useRef(
     `${enrollment.id}::${enrollment.updatedAt}`,
   );
@@ -335,17 +339,27 @@ export function ComponentEditor({
     const idChanged = enrollment.id !== lastSyncedIdRef.current;
     const stamp = `${enrollment.id}::${enrollment.updatedAt}`;
     if (idChanged || stamp !== lastSyncedStampRef.current) {
+      if (!idChanged && enrollment.updatedAt < lastSyncedUpdatedAtRef.current) {
+        return;
+      }
       lastSyncedIdRef.current = enrollment.id;
+      lastSyncedUpdatedAtRef.current = enrollment.updatedAt;
       lastSyncedStampRef.current = stamp;
       const fresh = enrollmentToDraft(enrollment);
-      draftRef.current = fresh;
-      setDraft(fresh);
-      setDirty(false);
+
       if (idChanged) {
         if (debounceTimerRef.current !== null) {
           window.clearTimeout(debounceTimerRef.current);
           debounceTimerRef.current = null;
         }
+        editSeqRef.current = 0;
+        savedSeqRef.current = 0;
+        inFlightCountRef.current = 0;
+        draftRef.current = fresh;
+        setDraft(fresh);
+        setDirty(false);
+        setLocalSaving(false);
+        setSaveError(null);
         setWhatIfActive(false);
         setWhatIfDraft(cloneDraft(fresh));
         setConfirmDrop(false);
@@ -356,7 +370,22 @@ export function ComponentEditor({
           }
         }
         setSingleEntryMode(nextEntryMode);
-      } else if (!whatIfActive) {
+        return;
+      }
+
+      const hasPendingLocalWork =
+        editSeqRef.current > savedSeqRef.current ||
+        debounceTimerRef.current !== null ||
+        inFlightCountRef.current > 0;
+
+      if (hasPendingLocalWork) {
+        return;
+      }
+
+      draftRef.current = fresh;
+      setDraft(fresh);
+      setDirty(false);
+      if (!whatIfActive) {
         setWhatIfDraft(cloneDraft(fresh));
       }
     }
@@ -375,11 +404,16 @@ export function ComponentEditor({
 
   const activeDraft = whatIfActive ? whatIfDraft : draft;
 
-  const persistDraft = async (target: DraftState) => {
+  const persistDraft = async (
+    target: DraftState,
+    saveSeq = editSeqRef.current,
+  ) => {
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
+    const targetEnrollmentId = lastSyncedIdRef.current;
+    inFlightCountRef.current += 1;
     setLocalSaving(true);
     setSaveError(null);
     try {
@@ -390,21 +424,37 @@ export function ComponentEditor({
         scores: cloneScores(target.scores),
         visibility: target.visibility,
       });
-      setDirty(false);
-      setJustSaved(true);
-      if (savedToastTimerRef.current !== null) {
-        window.clearTimeout(savedToastTimerRef.current);
+      if (lastSyncedIdRef.current !== targetEnrollmentId) {
+        return;
       }
-      savedToastTimerRef.current = window.setTimeout(
-        () => setJustSaved(false),
-        1800,
-      );
+      savedSeqRef.current = Math.max(savedSeqRef.current, saveSeq);
+      if (
+        saveSeq === editSeqRef.current &&
+        debounceTimerRef.current === null
+      ) {
+        setDirty(false);
+        setJustSaved(true);
+        if (savedToastTimerRef.current !== null) {
+          window.clearTimeout(savedToastTimerRef.current);
+        }
+        savedToastTimerRef.current = window.setTimeout(
+          () => setJustSaved(false),
+          1800,
+        );
+      }
     } catch (err) {
-      setSaveError(
-        err instanceof Error ? err.message : 'Failed to save grades.',
-      );
+      if (lastSyncedIdRef.current === targetEnrollmentId) {
+        setSaveError(
+          err instanceof Error ? err.message : 'Failed to save grades.',
+        );
+      }
     } finally {
-      setLocalSaving(false);
+      if (lastSyncedIdRef.current === targetEnrollmentId) {
+        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+        if (inFlightCountRef.current === 0) {
+          setLocalSaving(false);
+        }
+      }
     }
   };
 
@@ -413,17 +463,20 @@ export function ComponentEditor({
     saveMode: 'immediate' | 'debounced' = 'debounced',
   ) => {
     const next = updater(draftRef.current);
+    editSeqRef.current += 1;
+    const nextSeq = editSeqRef.current;
     draftRef.current = next;
     setDraft(next);
+    setDirty(true);
     if (saveMode === 'immediate') {
-      void persistDraft(next);
+      void persistDraft(next, nextSeq);
     } else {
-      setDirty(true);
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
       }
       debounceTimerRef.current = window.setTimeout(() => {
-        void persistDraft(draftRef.current);
+        debounceTimerRef.current = null;
+        void persistDraft(draftRef.current, editSeqRef.current);
       }, 650);
     }
   };
@@ -491,10 +544,12 @@ export function ComponentEditor({
 
   const handleToggleWhatIf = async () => {
     if (!whatIfActive) {
-      if (dirty && debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-        await persistDraft(draftRef.current);
+      if (
+        debounceTimerRef.current !== null ||
+        (editSeqRef.current > savedSeqRef.current &&
+          inFlightCountRef.current === 0)
+      ) {
+        await persistDraft(draftRef.current, editSeqRef.current);
       }
       setWhatIfDraft(cloneDraft(draftRef.current));
       setWhatIfActive(true);
@@ -506,10 +561,13 @@ export function ComponentEditor({
 
   const handleApplyWhatIf = async () => {
     const applied = cloneDraft(whatIfDraft);
+    editSeqRef.current += 1;
+    const appliedSeq = editSeqRef.current;
     draftRef.current = applied;
     setDraft(applied);
+    setDirty(true);
     setWhatIfActive(false);
-    await persistDraft(applied);
+    await persistDraft(applied, appliedSeq);
   };
 
   const handleDiscardWhatIf = () => {
@@ -518,8 +576,12 @@ export function ComponentEditor({
   };
 
   const handleBackClick = async () => {
-    if (!whatIfActive && dirty) {
-      await persistDraft(draftRef.current);
+    if (
+      !whatIfActive &&
+      (debounceTimerRef.current !== null ||
+        editSeqRef.current > savedSeqRef.current)
+    ) {
+      await persistDraft(draftRef.current, editSeqRef.current);
     }
     onBack?.();
   };

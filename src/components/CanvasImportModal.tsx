@@ -261,11 +261,11 @@ export function CanvasImportModal({
             </div>
             <div>
               <h2 className="text-lg font-semibold text-slate-100">
-                Import Grades from SFU Canvas
+                Import Grades (Canvas · CourSys · Crowdmark · WebAssign)
               </h2>
               <p className="text-xs text-slate-400">
-                Works for anyone — paste your Canvas Grades page or use your own
-                Canvas token.
+                Paste from any SFU grading site to merge scores or auto-generate
+                a course template.
               </p>
             </div>
           </div>
@@ -296,7 +296,7 @@ export function CanvasImportModal({
               }`}
             >
               <ClipboardPaste className="h-3.5 w-3.5" />
-              <span>Paste Canvas Grades</span>
+              <span>Paste Grades</span>
             </button>
 
             <button
@@ -348,17 +348,16 @@ export function CanvasImportModal({
             <div className="space-y-4">
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 text-xs text-slate-300">
                 <p className="font-semibold text-slate-100">
-                  How to copy your grades (works in any browser, no script needed):
+                  How to paste from Canvas, CourSys, Crowdmark, or WebAssign:
                 </p>
                 <ol className="mt-1.5 list-inside list-decimal space-y-1 text-slate-400">
                   <li>
-                    Open your course&apos;s{' '}
-                    <span className="font-medium text-slate-200">Grades</span>{' '}
-                    page on{' '}
-                    <span className="font-mono text-emerald-300">
-                      canvas.sfu.ca
-                    </span>
-                    .
+                    Open your grades page on{' '}
+                    <span className="font-mono text-emerald-300">Canvas</span>,{' '}
+                    <span className="font-mono text-emerald-300">CourSys</span>,{' '}
+                    <span className="font-mono text-emerald-300">Crowdmark</span>,
+                    or{' '}
+                    <span className="font-mono text-emerald-300">WebAssign</span>.
                   </li>
                   <li>
                     Press{' '}
@@ -369,9 +368,16 @@ export function CanvasImportModal({
                     <kbd className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
                       Cmd+C
                     </kbd>{' '}
-                    (or highlight the grades table and copy).
+                    (supports both <code className="font-mono">26.5 / 30</code>{' '}
+                    and <code className="font-mono">92%</code> rows).
                   </li>
-                  <li>Pick the course below and paste it in — we&apos;ll auto-match your components.</li>
+                  <li>
+                    Pick a course below to{' '}
+                    <span className="font-medium text-slate-200">
+                      merge without overwriting
+                    </span>{' '}
+                    other components, or auto-generate a new course template!
+                  </li>
                 </ol>
               </div>
 

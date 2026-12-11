@@ -312,7 +312,7 @@ export function MyGradesView({
               className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-950/40 px-4 py-2.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/15"
             >
               <CloudDownload className="h-4 w-4 text-emerald-400" />
-              <span>Import from Canvas</span>
+              <span>Import Grades</span>
             </button>
           )}
           {onJoinCourse && (

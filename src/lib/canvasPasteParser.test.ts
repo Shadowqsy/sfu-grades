@@ -145,4 +145,39 @@ Midterm 2\tNov 15\t45 / 50
     expect(totalWeight).toBeCloseTo(100, 1);
     expect(auto!.preview.matched.length).toBe(3);
   });
+
+  it('parses CourSys, Crowdmark, and WebAssign formats including percentage-only rows without misreading Canvas weight sidebar', () => {
+    const pasted = `
+Activity\tMark\tPercent
+Quiz 1 - Adjusted\t9 / 10 (90.0%)
+Midterm\t37.5 / 41\t91.5%
+Lab 1\t95%
+Quiz 2: 88.5%
+
+Midterm 2
+Graded
+27 / 30
+90%
+
+WebAssign CA3
+98.4%
+
+Assignments are weighted by group:
+Group\tWeight
+Labs\t10%
+Midterm\t25%
+Final Exam\t35%
+Total\t100%
+    `;
+
+    const items = parseCanvasGradesPaste(pasted);
+    expect(items).toEqual([
+      { title: 'Quiz 1 - Adjusted', earned: 9, total: 10 },
+      { title: 'Midterm', earned: 37.5, total: 41 },
+      { title: 'Lab 1', earned: 95, total: 100 },
+      { title: 'Quiz 2', earned: 88.5, total: 100 },
+      { title: 'Midterm 2', earned: 27, total: 30 },
+      { title: 'WebAssign CA3', earned: 98.4, total: 100 },
+    ]);
+  });
 });

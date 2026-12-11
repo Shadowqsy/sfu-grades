@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type {
@@ -11,8 +12,11 @@ import type {
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_CANVAS_SCRAPER_DIR =
-  '/Users/echingfung/Desktop/All Classes ANTI';
+export const DEFAULT_CANVAS_SCRAPER_DIR = path.join(
+  os.homedir(),
+  'Desktop',
+  'All Classes ANTI',
+);
 
 interface RawGradeBreakdownCategory {
   name?: unknown;

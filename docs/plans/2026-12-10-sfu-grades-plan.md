@@ -156,3 +156,32 @@ Build the Friend Comparison views (GPA leaderboard + side-by-side shared course 
 - `src/App.tsx` — Top-level state management connecting `LocalGradeStore` / `ServerGradeStore`, automatic `?share=...` URL import detection, mode switcher, active room & member state, header navigation (**My Grades**, **Compare Friends**, **Course Library**), and share/room code copy actions.
 
 **Verification:** `npm test` and `npm run build` pass with zero errors and zero warnings.
+
+---
+
+### Task 6: SFU Grade Wrapped (Spotify Wrapped-Style Interactive Story)
+
+Add a Spotify Wrapped-style interactive story experience ("Grade Wrapped") that turns your SFU grades, component breakdowns, and friend comparisons into a vibrant, navigable slide deck.
+
+**Files to create / modify:**
+- `src/lib/wrappedStats.ts` — Pure TypeScript computation of Wrapped highlights for a given `RoomSnapshot`, `memberId`, and optional `term` filter:
+  - `gpa`, `totalUnits`, `courseCount`, `standingLabel` (e.g., `Dean's Honour Roll` >= 3.50, `Good Standing` >= 2.00, etc.)
+  - `topCourse`: highest-percentage course with letter grade
+  - `bestComponent`: highest-scoring individual component across all courses (e.g., `CMPT 225 — Midterm 1: 96%`)
+  - `closestCall` / `toughestBattle`: lowest-scoring graded component or tightest cutoff margin
+  - `persona`: computed academic archetype (`{ title, tagline, badge }`) derived from actual component/course patterns (e.g., *The Straight-A Machine*, *The Clutch Finisher*, *The Assignment Grinder*, *The Steady Climber*, *The Balanced Scholar*)
+  - `crewHighlights`: friend comparison highlights respecting per-course visibility (`private` omitted, `final_only` never exposes component scores): crew GPA rank, shared course showdown (closest or biggest lead on a shared course/component), crew average GPA.
+- `src/lib/wrappedStats.test.ts` — Unit tests verifying Wrapped stats, persona assignment, empty-state handling, and strict visibility enforcement in `crewHighlights`.
+- `src/components/WrappedView.tsx` — Interactive Spotify Wrapped-style story viewer:
+  - Segmented top progress bars with click-to-jump, keyboard navigation (`ArrowLeft`/`ArrowRight`), next/prev tap zones, and optional auto-advance play/pause toggle.
+  - Term selector (`All Terms` or any specific SFU term like `Fall 2026`).
+  - 6 vibrant, high-contrast gradient story slides with smooth CSS transitions:
+    1. **Intro Slide** ("Your SFU Wrapped", term, total courses & units)
+    2. **GPA Reveal Slide** (giant 4.33 GPA typography, standing badge, letter grade distribution pills)
+    3. **Top Course & MVP Component Slide** (best course + highest individual component score)
+    4. **Your Academic Persona Slide** (computed archetype, tagline, and grade breakdown insight)
+    5. **Crew Showdown Slide** (friend leaderboard rank, shared-course face-off, crew average — respecting visibility)
+    6. **Wrapped Summary Poster Slide** (compact shareable summary card with top courses, GPA, persona, and "Copy Wrapped Summary" button)
+- `src/App.tsx` — Add **"Grade Wrapped"** tab (with sparkle icon) to the top navigation and render `WrappedView`.
+
+**Verification:** `npm test` and `npm run build` pass with zero errors and zero warnings.

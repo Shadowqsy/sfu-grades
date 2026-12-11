@@ -19,6 +19,12 @@ import {
   sanitizeRoomForViewer,
 } from '../shared/sfuGrading';
 import {
+  CanvasSyncError,
+  getCanvasStatus,
+  readCanvasGradeBreakdown,
+  runCanvasScraperScript,
+} from './canvasSync';
+import {
   DuplicateRoomCodeError,
   GradeDatabase,
   createDb,
@@ -275,6 +281,27 @@ export function createApp(dbPath = './sfu-grades.db'): AppInstance {
     res.json({ ok: true, mode: 'server' });
   });
 
+  app.get('/api/canvas/status', (_req: Request, res: Response) => {
+    res.json(getCanvasStatus());
+  });
+
+  app.post('/api/canvas/pull', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const body =
+        req.body && typeof req.body === 'object'
+          ? (req.body as Record<string, unknown>)
+          : {};
+      const refresh = body.refresh === true;
+      if (refresh) {
+        await runCanvasScraperScript();
+      }
+      const data = readCanvasGradeBreakdown(undefined, refresh);
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.post('/api/rooms', (req: Request, res: Response) => {
     const body = requireBodyObject(req.body);
     const name = requireNonEmptyString(body.name, 'name');
@@ -512,6 +539,10 @@ export function createApp(dbPath = './sfu-grades.db'): AppInstance {
   );
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof CanvasSyncError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     if (err instanceof HttpValidationError) {
       res.status(400).json({ error: err.message });
       return;
